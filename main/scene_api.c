@@ -29,6 +29,7 @@
 //   POST   /api/scenes/<name>/activate user     apply it
 #include "scene_api.h"
 #include "scene_store.h"
+#include "scene_order.h"
 #include "light_api.h"
 #include "js_api.h"
 #include "js_player.h"
@@ -374,6 +375,48 @@ int scene_api_activate(const char *name, const char **why)
     swarm_notify_scene(name);
     ESP_LOGI(TAG, "activated scene '%s'", name);
     return 0;
+}
+
+// ---------- next scene (single-button control) ------------------------------
+
+_Static_assert(SCENE_ORDER_NAME_CAP == SCENE_MAX_NAME + 1, "scene_order name size out of step");
+
+typedef struct {
+    char (*names)[SCENE_ORDER_NAME_CAP];
+    int n;
+} name_list_t;
+
+static void collect_cb(const char *name, void *arg)
+{
+    name_list_t *l = (name_list_t *)arg;
+    if (l->n >= SCENE_MAX_COUNT) return;
+    snprintf(l->names[l->n++], SCENE_ORDER_NAME_CAP, "%s", name);
+}
+
+int scene_api_activate_next(char *out, size_t cap, const char **why)
+{
+    // ~1 KB: on the heap, callers may run on small task stacks.
+    name_list_t l = { .names = malloc(SCENE_MAX_COUNT * sizeof(*l.names)), .n = 0 };
+    if (!l.names) { *why = "out of memory"; return 500; }
+    scene_store_list(collect_cb, &l);
+
+    char current[SCENE_MAX_NAME + 1] = {0};
+    bool has_current = scene_api_current(current, sizeof(current));
+    int next = scene_order_next(l.names, l.n, has_current ? current : NULL);
+    if (next < 0) { free(l.names); *why = "no scenes"; return 404; }
+
+    int st = 404;
+    for (int tries = 0; tries < l.n; tries++) {
+        st = scene_api_activate(l.names[next], why);
+        if (st == 0) {
+            if (out && cap) snprintf(out, cap, "%s", l.names[next]);
+            break;
+        }
+        ESP_LOGW(TAG, "next: skipping scene '%s': %s", l.names[next], *why);
+        next = (next + 1) % l.n;
+    }
+    free(l.names);
+    return st;
 }
 
 // ---------- handlers --------------------------------------------------------

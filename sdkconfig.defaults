@@ -46,6 +46,10 @@ CONFIG_PLAIIIN_NETWORK_PW=""
 CONFIG_PLAIIIN_BTN_PWR_PIN=-1
 CONFIG_PLAIIIN_BTN_NEXT_PIN=-1
 CONFIG_PLAIIIN_BTN_PREV_PIN=-1
+# Single-button control (double press on the On/Off button = next scene or
+# effect). Off by default; a profile opts in with CONFIG_PLAIIIN_BTN_SINGLE=y,
+# or flip it at runtime with PUT /api/buttons.
+# CONFIG_PLAIIIN_BTN_SINGLE is not set
 
 # Pixel grouping & orientation defaults. Profiles override these per device,
 # but a fresh device with no profile boots into 1:1 mapping at rotation 0.

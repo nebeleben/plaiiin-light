@@ -580,6 +580,8 @@ All pages share a consistent theme with day/night mode toggle (persisted in brow
 | `/api/reset` | POST | `{"scope":"wifi"\|"full"}` — factory reset (Bearer token required) |
 | `/api/ai/key` | GET/PUT/DELETE | AI key presence (`{hasKey,len}`) / set / clear (raw key never returned) |
 | `/api/form-prompt` | GET/PUT/DELETE | Per-lamp form descriptor injected into AI compose prompts |
+| `/api/buttons` | GET | `{single, active, pwrPin, nextPin, prevPin}` — hardware-button settings (user) |
+| `/api/buttons` | PUT | `{"single":bool}` — switch single-button control on/off, applied live (admin) |
 | `/api/swarm` | GET | `{member, id, enabled, channel}` — swarm status (admin; key never returned) |
 | `/api/swarm` | POST | `{"id":"<16hex>","key":"<64hex>","channel":N}` — join a swarm (admin, implies enable) |
 | `/api/swarm` | DELETE | Leave the swarm (admin) |
@@ -662,6 +664,38 @@ Only true power-on resets count (`ESP_RST_POWERON`): software reboots,
 panics, watchdog resets and brownouts never advance the counter, so crash
 loops and mains flicker cannot wipe a lamp. Any boot that stays powered
 for 10 s ends the sequence.
+
+### Single-button control
+
+A lamp whose only hardware button is the on/off button can still step through
+what it shows. With the setting on, the power button does:
+
+| Gesture | Action |
+|---|---|
+| Single press | Power on/off |
+| Double press | Next scene while a scene is showing, otherwise next effect |
+| Hold 10 s / 15 s | WiFi reset (green) / full factory reset (blue), on release |
+
+Scenes and effects both step alphabetically and wrap around. From colour or
+image mode a double press starts the effect after the last-played one. On a
+lamp that is off, a double press only switches it on.
+
+It is **off by default**. Switch it on in the burn profile
+(`CONFIG_PLAIIIN_BTN_SINGLE=y`, stored as `btn_single`) or at runtime, without
+a reboot — handy for lamps that are already built, since OTA never rewrites
+stored settings:
+
+```bash
+curl -X PUT http://<lamp>/api/buttons -d '{"single":true}'   # admin key when paired
+curl http://<lamp>/api/buttons
+# {"single":true,"active":true,"pwrPin":21,"nextPin":-1,"prevPin":-1}
+```
+
+`active` tells you whether the gesture is really in effect: the setting only
+applies when the next and previous button GPIOs are both `-1`. While it is
+active, on/off reacts about 300 ms after you let go, because the lamp has to
+wait for a possible second tap; lamps without the setting keep the instant
+on/off.
 
 ### Technical Notes
 

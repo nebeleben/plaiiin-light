@@ -107,6 +107,7 @@ idf_component_register(
         "bt_service.c"
         "device_id.c"
         "buttons.c"
+        "scene_order.c"
         "factory_reset.c"
         "ai_key_api.c"
         "reset_key_api.c"

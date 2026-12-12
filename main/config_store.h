@@ -74,6 +74,10 @@
 #define CONFIG_KEY_BTN_PWR_PIN   "btn_pwr_pin"
 #define CONFIG_KEY_BTN_NEXT_PIN  "btn_next_pin"
 #define CONFIG_KEY_BTN_PREV_PIN  "btn_prev_pin"
+// Single-button control (i32 0|1): with only the power button wired, a double
+// press steps to the next scene / effect. Ignored while a next or prev button
+// is configured. Runtime-settable via PUT /api/buttons.
+#define CONFIG_KEY_BTN_SINGLE    "btn_single"
 // AI provider API key for the on-device /compose page. Lives in NVS so a
 // factory reset can wipe it. The /api/ai/key endpoint never returns the
 // raw key on read — only a has-key boolean — so a snooper can't pull it

@@ -159,6 +159,9 @@ declare -a SCHEMA=(
     "BTN_PWR_PIN    btn_pwr_pin    i32"
     "BTN_NEXT_PIN   btn_next_pin   i32"
     "BTN_PREV_PIN   btn_prev_pin   i32"
+    # Single-button control (=y): double press on the power button = next
+    # scene/effect. Only takes effect when NEXT/PREV pins are both -1.
+    "BTN_SINGLE     btn_single     i32"
     # Phase 29 wormhole render config — only present on wormhole profiles; for
     # every other profile `get` returns empty and the row is skipped.
     "WH_MODE        wh_mode        string"

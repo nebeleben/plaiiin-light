@@ -291,6 +291,15 @@ void app_main(void)
             config_store_set_i32(CONFIG_KEY_BTN_NEXT_PIN, CONFIG_PLAIIIN_BTN_NEXT_PIN);
         if (config_store_get_i32(CONFIG_KEY_BTN_PREV_PIN, &tmp) != ESP_OK)
             config_store_set_i32(CONFIG_KEY_BTN_PREV_PIN, CONFIG_PLAIIIN_BTN_PREV_PIN);
+        // Single-button control. A Kconfig bool that is off leaves its macro
+        // undefined, hence the #ifdef rather than using the value directly.
+        if (config_store_get_i32(CONFIG_KEY_BTN_SINGLE, &tmp) != ESP_OK) {
+#ifdef CONFIG_PLAIIIN_BTN_SINGLE
+            config_store_set_i32(CONFIG_KEY_BTN_SINGLE, 1);
+#else
+            config_store_set_i32(CONFIG_KEY_BTN_SINGLE, 0);
+#endif
+        }
         // Pixel grouping + orientation. Seed-only (Kconfig defaults never
         // stomp values the user may have tweaked at runtime via /api).
         if (config_store_get_i32(CONFIG_KEY_PX_GROUP_W, &tmp) != ESP_OK)

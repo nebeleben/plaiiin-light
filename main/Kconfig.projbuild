@@ -167,6 +167,18 @@ menu "PlaiiinLightOS Configuration"
             default -1
             help
                 Single tap calls /api/play/prev when the lamp is in js mode.
+
+        config PLAIIIN_BTN_SINGLE
+            bool "Single-button control (double press = next)"
+            default n
+            help
+                For lamps whose only button is the On/Off button: a double
+                press steps to the next scene (when a scene is showing) or
+                the next effect. Single press stays on/off, but reacts about
+                300 ms after release because the lamp has to wait for a
+                possible second tap. Only takes effect while the next and
+                previous GPIOs are both -1. Seeds the "btn_single" setting,
+                which can be changed at runtime via PUT /api/buttons.
     endmenu
 
 endmenu

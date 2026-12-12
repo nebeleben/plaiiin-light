@@ -102,6 +102,8 @@ know you did:
 - **Plug reset** — no button, no network, no problem: five fast power
   cycles factory-reset the lamp (blue flash confirms), keeping its
   hardware identity and recovery key.
+- **Single-button control** — opt-in for lamps with just an on/off button:
+  press for power, double-press for the next scene or effect.
 - **Pixel grouping & rotation** — gang physical LEDs into logical pixels
   and mount the matrix in any orientation.
 - **Six lamp forms** — `tower`, `display`, `cube`, `rocket`, `wormhole`,

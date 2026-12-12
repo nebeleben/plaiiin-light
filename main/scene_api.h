@@ -12,6 +12,13 @@ esp_err_t scene_api_register(httpd_handle_t server);
  *  the swarm (a no-op while a swarm packet is being applied). */
 int scene_api_activate(const char *name, const char **why);
 
+/** Activate the scene after the current one — alphabetical, wrapping around;
+ *  the first one when no scene is current. A scene that fails to activate
+ *  (its script was deleted, say) is skipped, each tried at most once.
+ *  Returns 0 and copies the activated name into `out`, or an HTTP status with
+ *  *why set (404 when no scene is saved). Used by single-button control. */
+int scene_api_activate_next(char *out, size_t cap, const char **why);
+
 /** True if a scene named `name` is saved on this lamp. */
 bool scene_api_exists(const char *name);
 

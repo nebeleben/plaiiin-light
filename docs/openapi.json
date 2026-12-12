@@ -1203,6 +1203,72 @@
         }
       }
     },
+    "/api/buttons": {
+      "get": {
+        "operationId": "getButtons",
+        "summary": "Get hardware-button settings",
+        "description": "Which GPIOs the lamp's hardware buttons are on (-1 = not wired) and whether single-button control is switched on. `active` is true only when `single` is on AND the power button is the lamp's only button; with a next or prev button wired the setting has no effect. Role: user.",
+        "tags": [
+          "system"
+        ],
+        "responses": {
+          "200": {
+            "description": "Buttons",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Buttons"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "put": {
+        "operationId": "setButtons",
+        "summary": "Switch single-button control on or off",
+        "description": "Single-button control: on a lamp whose only button is the power button, a double press steps to the next scene (while a scene is showing) or the next effect; on a lamp that is off it just switches it on. Single press stays on/off but reacts about 300 ms after release. Applies immediately, no reboot. `single` must be a JSON boolean, else 400. Role: admin.",
+        "tags": [
+          "system"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "single"
+                ],
+                "properties": {
+                  "single": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Buttons",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Buttons"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/api/js": {
       "get": {
         "operationId": "listEffects",
@@ -2553,6 +2619,31 @@
           "offMs": {
             "type": "integer",
             "minimum": 0
+          }
+        }
+      },
+      "Buttons": {
+        "type": "object",
+        "properties": {
+          "single": {
+            "type": "boolean",
+            "description": "Single-button control switched on (stored setting)."
+          },
+          "active": {
+            "type": "boolean",
+            "description": "The double-press gesture is really in effect: `single` is on and the power button is the only button wired."
+          },
+          "pwrPin": {
+            "type": "integer",
+            "description": "On/off button GPIO, -1 = not wired."
+          },
+          "nextPin": {
+            "type": "integer",
+            "description": "Next button GPIO, -1 = not wired."
+          },
+          "prevPin": {
+            "type": "integer",
+            "description": "Previous button GPIO, -1 = not wired."
           }
         }
       },
