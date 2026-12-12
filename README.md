@@ -202,7 +202,7 @@ explicitly welcome.
 
 ## Latest release
 
-**Current firmware: v2.8.0** — grab it from the
+**Current firmware: v2.9.0** — grab it from the
 [releases page](https://github.com/nebeleben/plaiiin-light/releases/latest).
 Every release ships, per form and per chip (classic ESP32, ESP32-C3,
 ESP32-C6 and ESP32-C5, the RISC-V ones with an `-esp32c3` / `-esp32c6` /
@@ -212,6 +212,17 @@ an ESP Web Tools manifest for browser flashing, and `SHA256SUMS`.
 
 What's new in the 2.x line:
 
+- **v2.9.0** — single-button control. A lamp whose only hardware button is
+  the on/off button can now step through what it shows: press for power,
+  double-press for the next scene (while a scene is showing) or the next
+  effect; holding for 10 s / 15 s still resets. Off by default — switch it on
+  in the burn profile (`CONFIG_PLAIIIN_BTN_SINGLE=y`) or at runtime with the
+  new `PUT /api/buttons {"single":true}`, no reboot needed; `GET /api/buttons`
+  shows the setting and whether it is in effect. While it is on, on/off
+  reacts about 300 ms after release. Lamps with next/previous buttons are
+  unaffected. Also: a refused request (401/403) with a body now gets its
+  answer instead of a connection reset, and a new `tower16Sv18` profile.
+  API version 2.8.0 (additive).
 - **v2.8.0** — AI access keys. An admin can create share keys with the new
   role `ai` for AI assistants: instead of a role, each key
   carries the permissions its owner picks (`control`, `effects`, `images`,
