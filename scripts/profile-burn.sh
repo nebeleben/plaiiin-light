@@ -181,6 +181,9 @@ declare -a SCHEMA=(
     # fire_value_mask as CSV-of-CSV strings to NVS. Omit on lamps that
     # don't use the fire effect — synthesis is then skipped entirely.
     "FIRE_PATTERN   fire_pattern   string"
+    # Optional NTP time sync: a host name or IPv4 address. When set, the burn
+    # also writes ntp_on=1 (see below). Omit to leave time sync off.
+    "NTP_SERVER     ntp_host       string"
 )
 
 # Pull a CONFIG_PLAIIIN_<KEY> value from the .defaults file; strips quotes.
@@ -237,6 +240,12 @@ BIN="$TMPDIR/nvs.bin"
     # provisioning AP SSID) and erases the flag. Only a burn sets it, so lamps
     # that merely OTA keep their names.
     echo "name_pending,data,i32,1"
+
+    # NTP time sync: the firmware runs NTP exactly when ntp_on=1 and ntp_host
+    # is non-empty, so a profile that names a server switches it on.
+    if [ -n "$(get NTP_SERVER)" ]; then
+        echo "ntp_on,data,i32,1"
+    fi
 
     # --- Wormhole physical per-ring config → wh_phys JSON (Phase 29) ---------
     # The profile carries one readable "face,direction,offset" line per ring

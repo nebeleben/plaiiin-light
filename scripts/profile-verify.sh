@@ -57,12 +57,13 @@ verify_one() {
         fi
     done
 
-    local form lamp_type led_count fire_pattern wh_rings
+    local form lamp_type led_count fire_pattern wh_rings ntp_server
     form=$(read_key "$file" FORM)
     lamp_type=$(read_key "$file" LAMP_TYPE)
     led_count=$(read_key "$file" LED_COUNT)
     fire_pattern=$(read_key "$file" FIRE_PATTERN)
     wh_rings=$(read_key "$file" WH_RINGS)
+    ntp_server=$(read_key "$file" NTP_SERVER)
 
     # Form-specific FIRE_PATTERN rules.
     local needs_fire=0
@@ -114,6 +115,13 @@ verify_one() {
                 fail=1
             fi
         fi
+    fi
+
+    # Optional NTP server: when set, it must be a plain host name or IPv4
+    # address (no port, no IPv6 literal) — the same rule the firmware enforces.
+    if [ -n "$ntp_server" ] && ! [[ "$ntp_server" =~ ^[A-Za-z0-9.-]{1,63}$ ]]; then
+        issues+=("NTP_SERVER must be a host name or IPv4 address, at most 63 characters")
+        fail=1
     fi
 
     if [ "$fail" = "1" ]; then

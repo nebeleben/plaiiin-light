@@ -51,6 +51,11 @@ CONFIG_PLAIIIN_BTN_PREV_PIN=-1
 # or flip it at runtime with PUT /api/buttons.
 # CONFIG_PLAIIIN_BTN_SINGLE is not set
 
+# NTP time sync: off. A profile names a server with
+# CONFIG_PLAIIIN_NTP_SERVER="<host>"; profile-burn.sh then writes ntp_host and
+# ntp_on=1 to NVS (the firmware reads no Kconfig value for this at run time).
+# A full factory reset clears it.
+
 # Pixel grouping & orientation defaults. Profiles override these per device,
 # but a fresh device with no profile boots into 1:1 mapping at rotation 0.
 CONFIG_PLAIIIN_PX_GROUP_W=1

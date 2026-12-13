@@ -181,4 +181,19 @@ menu "PlaiiinLightOS Configuration"
                 which can be changed at runtime via PUT /api/buttons.
     endmenu
 
+    menu "Time (NTP)"
+
+        config PLAIIIN_NTP_SERVER
+            string "NTP server (host name or IPv4 address)"
+            default ""
+            help
+                Off by default (empty). Setting a server in a device profile
+                (CONFIG_PLAIIIN_NTP_SERVER="...") switches time sync on when
+                that profile is burned. Takes effect through profile-burn.sh
+                only: the firmware does not read this value at run time, it
+                reads the "ntp_on" and "ntp_host" settings that the burn
+                writes. A full factory reset clears the setting. 1-63
+                characters from A-Z a-z 0-9 . - (no port, no IPv6 literal).
+    endmenu
+
 endmenu
