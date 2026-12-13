@@ -12,6 +12,7 @@
 #include "boot_guard.h"
 #include "scene_api.h"
 #include "buttons.h"
+#include "time_sync.h"
 #include "form_prompt.h"
 #include "wormhole.h"
 #include "wifi.h"
@@ -628,7 +629,7 @@ httpd_handle_t http_server_start(void)
     // sites) once this cap is hit, so any future module adding routes
     // must re-total the whole registration call graph, not just its own
     // new handlers.
-    config.max_uri_handlers = 106;   // +2: GET/PUT /api/buttons
+    config.max_uri_handlers = 108;   // +2: GET/POST /api/ntp
     config.uri_match_fn = httpd_uri_match_wildcard;
     // JS validation runs mjs_exec on the request thread — needs more stack than default 4 KB.
     config.stack_size = 16 * 1024;
@@ -747,6 +748,7 @@ httpd_handle_t http_server_start(void)
     image_api_register(server);
     scene_api_register(server);
     buttons_api_register(server);
+    time_sync_api_register(server);
     ws_server_register(server);
     ota_update_register(server);
 

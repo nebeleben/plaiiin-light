@@ -192,6 +192,14 @@
 #define CONFIG_KEY_SW_ON         "sw_on"    // i32 0|1 — swarm feature enabled
 #define CONFIG_KEY_SW_SEQ        "sw_seq"   // i32 — last-persisted TX sequence number (boot restores persisted+64)
 
+// Optional NTP time sync (see time_sync.{h,c}). Off unless switched on: the
+// client runs only while ntp_on is 1, ntp_host is non-empty and Wi-Fi is up.
+// Written by POST /api/ntp and by profile-burn.sh. The firmware has NO Kconfig
+// fallback for either key — unset means off / no server. Erased by
+// factory_reset_full only; factory_reset_wifi keeps both.
+#define CONFIG_KEY_NTP_ON        "ntp_on"   // i32 0|1
+#define CONFIG_KEY_NTP_HOST      "ntp_host" // host name or IPv4 address, max 63 chars
+
 esp_err_t config_store_init(void);
 esp_err_t config_store_get_str(const char *key, char *out, size_t max_len);
 esp_err_t config_store_set_str(const char *key, const char *value);

@@ -4,6 +4,7 @@
 #include "led_control.h"
 #include "error_light.h"
 #include "plaiiin_mqtt.h"
+#include "time_sync.h"
 #include "js_player.h"
 #include "js_storage.h"
 #include "frame_store.h"
@@ -153,6 +154,7 @@ static void wifi_connect_watch_task(void *arg)
         ESP_LOGW(TAG, "mDNS start failed — discovery from app will use fallback scan");
     }
     mqtt_client_start();
+    time_sync_start();   // no-op unless NTP is switched on with a server
     // BT in "auto" mode hands off to WiFi once we're online.
     bt_service_notify_wifi_connected();
     vTaskDelete(NULL);

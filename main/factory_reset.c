@@ -129,6 +129,10 @@ esp_err_t factory_reset_full(bool reboot)
         CONFIG_KEY_SW_CHAN,
         CONFIG_KEY_SW_ON,
         CONFIG_KEY_SW_SEQ,
+        // NTP time sync: the opt-in must not carry over to the next owner;
+        // a Wi-Fi reset keeps them.
+        CONFIG_KEY_NTP_ON,
+        CONFIG_KEY_NTP_HOST,
     };
     config_store_erase_keys(keys, sizeof(keys) / sizeof(keys[0]));
     // The user's chosen name is personal data as well — restore the factory

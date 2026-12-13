@@ -100,6 +100,7 @@ idf_component_register(
         "error_light.c"
         "ota_update.c"
         "plaiiin_mqtt.c"
+        "time_sync.c"
         "js_storage.c"
         "js_player.c"
         "js_api.c"
