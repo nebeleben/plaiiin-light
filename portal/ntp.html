@@ -11,6 +11,7 @@
 .toggle.on{background:var(--on)}.toggle.off{background:var(--border)}
 .toggle::after{content:'';position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:#fff;transition:transform .2s}
 .toggle.on::after{transform:translateX(20px)}
+.submit:disabled{opacity:.4;cursor:not-allowed}
 </style>
 </head>
 <body>
@@ -41,7 +42,7 @@
 <label for="ntp_server">Server</label>
 <input id="ntp_server" type="text" placeholder="e.g. 192.168.1.1" autocomplete="off" autocapitalize="off" spellcheck="false">
 
-<button type="button" class="submit" id="saveBtn">Save</button>
+<button type="button" class="submit" id="saveBtn" disabled>Save</button>
 <p class="info" id="msg" style="min-height:1.2em"></p>
 <p class="info">Use the same server for all lamps, ideally your router. If the router offers none, pool.ntp.org works. The lamp asks about every 15 minutes. Needed for Acts.</p>
 
@@ -57,13 +58,18 @@ function applyTheme(){document.body.classList.toggle('light',!dark);document.get
 applyTheme();
 document.getElementById('themeBtn').onclick=function(){dark=!dark;localStorage.setItem('theme',dark?'dark':'light');applyTheme();};
 
-var on=false;
+var on=false,loaded=false;
 var tog=document.getElementById('ntpToggle');
 var srv=document.getElementById('ntp_server');
 var msg=document.getElementById('msg');
 var statusEl=document.getElementById('status');
 function setToggle(v){on=v;tog.className='toggle '+(on?'on':'off');}
-tog.onclick=function(){setToggle(!on);};
+var saveBtn=document.getElementById('saveBtn');
+function validServer(s){return /^[A-Za-z0-9.\-]{1,63}$/.test(s);}
+function canSave(){var s=normalise(srv.value);return loaded&&(validServer(s)||(s===''&&!on));}
+function updateSave(){saveBtn.disabled=!canSave();}
+tog.onclick=function(){setToggle(!on);updateSave();};
+srv.oninput=updateSave;
 
 function normalise(s){s=(s||'').trim();if(s.slice(-1)==='.')s=s.slice(0,-1);return s;}
 function pad(n){return (n<10?'0':'')+n;}
@@ -90,6 +96,7 @@ readNtp().then(function(d){
   setToggle(!!d.enabled);
   srv.value=d.server||'';
   showStatus(d);
+  loaded=true;updateSave();
 }).catch(function(e){msg.textContent=failText(e);});
 
 var token=0;
@@ -105,7 +112,8 @@ function poll(my,start){
   },2000);
 }
 
-document.getElementById('saveBtn').onclick=function(){
+saveBtn.onclick=function(){
+  if(!canSave())return;
   var s=normalise(srv.value);
   srv.value=s;
   var my=++token;
