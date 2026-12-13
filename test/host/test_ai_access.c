@@ -68,6 +68,8 @@ int main(void)
     R(POST, "/api/power/", AI_PERM_CONTROL);
     R(PUT, "/api/js/rain/params?x=1", AI_PERM_EFFECTS);
     R(GET, "/api/state?x=1", AI_ROUTE_READ);
+    R(GET,  "/api/ntp", AI_ROUTE_READ);
+    R(POST, "/api/ntp", AI_ROUTE_DENIED);
 
     puts("ai_access: ok");
     return 0;
