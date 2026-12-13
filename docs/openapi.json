@@ -2282,6 +2282,91 @@
         }
       }
     },
+    "/api/ntp": {
+      "get": {
+        "operationId": "getNtp",
+        "summary": "Time sync (NTP) settings and state",
+        "description": "Whether the lamp keeps its time from a time server, which server, and the current state. `lastSyncAgeS` is null until the first sync; `now` (ms since the Unix epoch, UTC) is null while not synced. Off by default; the lamp re-syncs about every 15 minutes; UTC only; there is no built-in default server. Role: user.",
+        "tags": [
+          "system"
+        ],
+        "responses": {
+          "200": {
+            "description": "Time sync",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ntp"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "post": {
+        "operationId": "setNtp",
+        "summary": "Switch time sync on or off, set the server",
+        "description": "Both fields are optional and only sent fields change; `\"server\":\"\"` clears the server. Applies immediately, no reboot. A rejected request changes nothing. Answers with the same body as GET, or 400 with one of these messages: `body must be a JSON object` (body empty, over 255 bytes, or not an object); `enabled must be true or false`; `server must be a host name or IPv4 address, at most 63 characters`; `enter a server before switching time sync on` (the result would be on with an empty server). A full factory reset clears the settings, a Wi-Fi reset keeps them. Role: admin.",
+        "tags": [
+          "system"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "server": {
+                    "type": "string",
+                    "description": "Host name or IPv4 address, 1-63 characters of A-Z a-z 0-9 . - ; empty clears it"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Time sync",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ntp"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Rejected: one of the four messages above",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/api/scenes": {
       "get": {
         "operationId": "listScenes",
@@ -2619,6 +2704,34 @@
           "offMs": {
             "type": "integer",
             "minimum": 0
+          }
+        }
+      },
+      "Ntp": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "server": {
+            "type": "string"
+          },
+          "synced": {
+            "type": "boolean"
+          },
+          "lastSyncAgeS": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Seconds since the last successful sync; null until the first sync"
+          },
+          "now": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Lamp time in ms since the Unix epoch (UTC); null while not synced"
           }
         }
       },

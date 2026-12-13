@@ -545,6 +545,7 @@ State is published on connect and after each change. The Last Will and Testament
 | Config | `/config` | Device settings, LED strip config, AI API key |
 | Network | `/network` | WiFi SSID/password (captive portal redirects here in AP mode) |
 | MQTT | `/mqtt` | MQTT broker config, enable/disable, topic reference |
+| Time | `/ntp` | Time sync (NTP): on/off, server, sync status |
 | OTA | `/ota` | Wireless firmware update with progress bar and version info |
 
 All pages share a consistent theme with day/night mode toggle (persisted in browser).
@@ -582,6 +583,8 @@ All pages share a consistent theme with day/night mode toggle (persisted in brow
 | `/api/form-prompt` | GET/PUT/DELETE | Per-lamp form descriptor injected into AI compose prompts |
 | `/api/buttons` | GET | `{single, active, pwrPin, nextPin, prevPin}` — hardware-button settings (user) |
 | `/api/buttons` | PUT | `{"single":bool}` — switch single-button control on/off, applied live (admin) |
+| `/api/ntp` | GET | `{enabled, server, synced, lastSyncAgeS, now}` — time-sync (NTP) settings and state (user) |
+| `/api/ntp` | POST | `{"enabled":bool,"server":"..."}` (both optional) — set time sync, applied live; 400 `{status,message}` on bad input (admin) |
 | `/api/swarm` | GET | `{member, id, enabled, channel}` — swarm status (admin; key never returned) |
 | `/api/swarm` | POST | `{"id":"<16hex>","key":"<64hex>","channel":N}` — join a swarm (admin, implies enable) |
 | `/api/swarm` | DELETE | Leave the swarm (admin) |
@@ -696,6 +699,27 @@ applies when the next and previous button GPIOs are both `-1`. While it is
 active, on/off reacts about 300 ms after you let go, because the lamp has to
 wait for a possible second tap; lamps without the setting keep the instant
 on/off.
+
+### Time (NTP)
+
+The lamp can keep its clock from a time server. It is **off by default** and
+there is no built-in default server: switch it on with a server (host name or
+IPv4 address, up to 63 characters) on the `/ntp` page, in the apps, or over
+the API. The lamp re-syncs about every 15 minutes; time is UTC only. Changes
+apply without a reboot, and an unreachable server never disturbs the lamp
+(it just reports `synced:false`). A full factory reset clears the settings; a
+Wi-Fi reset keeps them.
+
+```bash
+curl -X POST http://<lamp>/api/ntp -d '{"enabled":true,"server":"192.168.1.1"}'   # admin key when paired
+curl http://<lamp>/api/ntp
+# {"enabled":true,"server":"192.168.1.1","synced":true,"lastSyncAgeS":212,"now":1765632000123}
+```
+
+`lastSyncAgeS` is `null` until the first sync, `now` (ms since the Unix epoch,
+UTC) is `null` while not synced. To switch it on at burn time, put
+`CONFIG_PLAIIIN_NTP_SERVER="<server>"` in the profile; `profile-burn.sh`
+applies it.
 
 ### Technical Notes
 

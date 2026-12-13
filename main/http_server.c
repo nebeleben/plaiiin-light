@@ -338,6 +338,8 @@ extern const uint8_t draw_html_start[] asm("_binary_draw_html_start");
 extern const uint8_t draw_html_end[]   asm("_binary_draw_html_end");
 extern const uint8_t mqtt_html_start[] asm("_binary_mqtt_html_start");
 extern const uint8_t mqtt_html_end[]   asm("_binary_mqtt_html_end");
+extern const uint8_t ntp_html_start[] asm("_binary_ntp_html_start");
+extern const uint8_t ntp_html_end[]   asm("_binary_ntp_html_end");
 extern const uint8_t js_html_start[] asm("_binary_js_html_start");
 extern const uint8_t js_html_end[]   asm("_binary_js_html_end");
 // api_html_{start,end} forward-declared near the top of the file.
@@ -543,6 +545,7 @@ static esp_err_t compose_page_handler(httpd_req_t *req) { send_html_for(req, com
 // compose-only AI-key branch in build_meta_block.
 static esp_err_t draw_page_handler(httpd_req_t *req) { send_html_for(req, draw_html_start, draw_html_end, "draw"); return ESP_OK; }
 static esp_err_t mqtt_page_handler(httpd_req_t *req) { send_html(req, mqtt_html_start, mqtt_html_end); return ESP_OK; }
+static esp_err_t ntp_page_handler(httpd_req_t *req) { send_html(req, ntp_html_start, ntp_html_end); return ESP_OK; }
 static esp_err_t js_page_handler(httpd_req_t *req) { send_html(req, js_html_start, js_html_end); return ESP_OK; }
 
 // GET /api/mqtt is owned by ai_key_api.c (mqtt_get_handler) — it returns a
@@ -629,7 +632,7 @@ httpd_handle_t http_server_start(void)
     // sites) once this cap is hit, so any future module adding routes
     // must re-total the whole registration call graph, not just its own
     // new handlers.
-    config.max_uri_handlers = 108;   // +2: GET/POST /api/ntp
+    config.max_uri_handlers = 109;   // +2: GET/POST /api/ntp, +1: GET /ntp page
     config.uri_match_fn = httpd_uri_match_wildcard;
     // JS validation runs mjs_exec on the request thread — needs more stack than default 4 KB.
     config.stack_size = 16 * 1024;
@@ -726,6 +729,8 @@ httpd_handle_t http_server_start(void)
 
     httpd_uri_t mqtt_page = { .uri = "/mqtt", .method = HTTP_GET, .handler = mqtt_page_handler };
     httpd_register_uri_handler(server, &mqtt_page);
+    httpd_uri_t ntp_page = { .uri = "/ntp", .method = HTTP_GET, .handler = ntp_page_handler };
+    httpd_register_uri_handler(server, &ntp_page);
     httpd_uri_t js_page = { .uri = "/js", .method = HTTP_GET, .handler = js_page_handler };
     httpd_register_uri_handler(server, &js_page);
     // GET /api/mqtt is registered by ai_key_api_register() (single source of

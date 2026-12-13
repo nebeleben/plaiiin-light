@@ -279,7 +279,7 @@ HMAC-SHA256 key); `channel` is a WiFi channel number (1–14) or `0` for
 ### Config pages (HTML)
 
 The lamp also serves HTML pages for direct browser use: `/`, `/control`,
-`/compose`, `/stream`, `/js`, `/config`, `/network`, `/mqtt`, `/ota`.
+`/compose`, `/stream`, `/js`, `/config`, `/network`, `/mqtt`, `/ntp`, `/ota`.
 These are convenience UIs, not part of the protocol contract.
 
 ## WebSocket streaming (`/ws`)

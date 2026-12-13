@@ -161,6 +161,7 @@ idf_component_register(
         "../portal/draw.html"
         "../portal/ota.html"
         "../portal/mqtt.html"
+        "../portal/ntp.html"
         "../portal/js.html"
         "../portal/api.html"
         "../portal/noop.js"

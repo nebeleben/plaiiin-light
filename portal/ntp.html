@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PlaiiinLight - Time</title>
+<link rel="stylesheet" href="/style.css">
+<style>
+.toggle-row{display:flex;align-items:center;gap:12px;margin-bottom:14px}
+.toggle{width:44px;height:24px;border-radius:12px;cursor:pointer;border:none;transition:background .2s;position:relative;flex:none}
+.toggle.on{background:var(--on)}.toggle.off{background:var(--border)}
+.toggle::after{content:'';position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:#fff;transition:transform .2s}
+.toggle.on::after{transform:translateX(20px)}
+</style>
+</head>
+<body>
+<div class="nav">
+<a href="/control">Control</a>
+<a href="/stream">Stream</a>
+<a href="/compose">Compose</a>
+<a href="/draw">Draw</a>
+<a href="/js">Scripts</a>
+<a href="/config">Config</a>
+<a href="/network">Network</a>
+<a href="/mqtt">MQTT</a>
+<a href="/ntp" class="active">Time</a>
+<a href="/ota">OTA</a>
+<a href="/api">API</a>
+</div>
+<div class="card">
+<div class="hdr">
+<h1>Time</h1>
+<button type="button" class="icon-btn" id="themeBtn" title="Toggle light/dark"></button>
+</div>
+
+<div class="toggle-row">
+<button type="button" class="toggle off" id="ntpToggle"></button>
+<span style="font-size:.9rem">Keep time from a time server (NTP)</span>
+</div>
+
+<label for="ntp_server">Server</label>
+<input id="ntp_server" type="text" placeholder="e.g. 192.168.1.1" autocomplete="off" autocapitalize="off" spellcheck="false">
+
+<button type="button" class="submit" id="saveBtn">Save</button>
+<p class="info" id="msg" style="min-height:1.2em"></p>
+<p class="info">Use the same server for all lamps, ideally your router. If the router offers none, pool.ntp.org works. The lamp asks about every 15 minutes. Needed for Acts.</p>
+
+<h2>Status</h2>
+<p style="font-size:.9rem" id="status">&nbsp;</p>
+
+</div>
+<p class="copyright">&copy; <a href="https://plaiiin.com">plaiiin.com</a></p>
+
+<script>
+var dark=localStorage.getItem('theme')!=='light';
+function applyTheme(){document.body.classList.toggle('light',!dark);document.getElementById('themeBtn').textContent=dark?'☀':'☾';}
+applyTheme();
+document.getElementById('themeBtn').onclick=function(){dark=!dark;localStorage.setItem('theme',dark?'dark':'light');applyTheme();};
+
+var on=false;
+var tog=document.getElementById('ntpToggle');
+var srv=document.getElementById('ntp_server');
+var msg=document.getElementById('msg');
+var statusEl=document.getElementById('status');
+function setToggle(v){on=v;tog.className='toggle '+(on?'on':'off');}
+tog.onclick=function(){setToggle(!on);};
+
+function normalise(s){s=(s||'').trim();if(s.slice(-1)==='.')s=s.slice(0,-1);return s;}
+function pad(n){return (n<10?'0':'')+n;}
+function clock(ms){var d=new Date(ms);return pad(d.getUTCHours())+':'+pad(d.getUTCMinutes())+':'+pad(d.getUTCSeconds());}
+function statusText(d){
+  if(!d.enabled)return 'Off';
+  if(!d.synced||d.now==null||d.lastSyncAgeS==null)return 'Waiting for first sync…';
+  var a=d.lastSyncAgeS,t=' · lamp time '+clock(d.now)+' UTC';
+  if(a<60)return 'Synced just now'+t;
+  if(a<7200)return 'Synced '+Math.floor(a/60)+' min ago'+t;
+  return 'Synced '+Math.floor(a/3600)+' h ago'+t;
+}
+function showStatus(d){statusEl.textContent=statusText(d);}
+function readNtp(){
+  return fetch('/api/ntp').then(function(r){
+    if(r.status===404)throw new Error("Update the lamp's firmware to use time sync.");
+    if(!r.ok)throw new Error('HTTP '+r.status);
+    return r.json();
+  });
+}
+function failText(e){return e&&e.message?e.message:String(e);}
+
+readNtp().then(function(d){
+  setToggle(!!d.enabled);
+  srv.value=d.server||'';
+  showStatus(d);
+}).catch(function(e){msg.textContent=failText(e);});
+
+var token=0;
+function poll(my,start){
+  if(my!==token||Date.now()-start>=12000)return;
+  setTimeout(function(){
+    if(my!==token)return;
+    readNtp().then(function(d){
+      if(my!==token)return;
+      showStatus(d);
+      if(!d.synced)poll(my,start);
+    }).catch(function(){});
+  },2000);
+}
+
+document.getElementById('saveBtn').onclick=function(){
+  var s=normalise(srv.value);
+  srv.value=s;
+  var my=++token;
+  msg.textContent='';
+  fetch('/api/ntp',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled:on,server:s})})
+  .then(function(r){
+    if(r.status===404)throw new Error("Update the lamp's firmware to use time sync.");
+    return r.json().catch(function(){return {};}).then(function(j){
+      if(!r.ok)throw new Error(j&&j.message?j.message:'HTTP '+r.status);
+      return j;
+    });
+  }).then(function(d){
+    if(my!==token)return;
+    msg.textContent='Saved.';
+    showStatus(d);
+    if(d.enabled&&!d.synced)poll(my,Date.now());
+  }).catch(function(e){if(my===token)msg.textContent=failText(e);});
+};
+</script>
+</body>
+</html>

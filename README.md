@@ -66,7 +66,7 @@ know you did:
   lamp; every script exposes parameter knobs and switches you can tweak
   live.
 - **Full web portal** — control, compose, stream, draw, scripts, config,
-  network, MQTT, and OTA pages served straight from the lamp. Day/night
+  network, MQTT, time, and OTA pages served straight from the lamp. Day/night
   theme included.
 - **GIF & image streaming** — drag a GIF onto `/stream` and it plays on
   the matrix, serpentine mapping and rotation handled for you.
@@ -104,6 +104,10 @@ know you did:
   hardware identity and recovery key.
 - **Single-button control** — opt-in for lamps with just an on/off button:
   press for power, double-press for the next scene or effect.
+- **Time sync (NTP)** — opt-in: the lamp keeps its clock from a time server
+  you name (ideally your router), re-syncing every 15 minutes, UTC only.
+  Set it on the `/ntp` page, in the apps, via `/api/ntp`, or with
+  `CONFIG_PLAIIIN_NTP_SERVER` in a profile.
 - **Pixel grouping & rotation** — gang physical LEDs into logical pixels
   and mount the matrix in any orientation.
 - **Six lamp forms** — `tower`, `display`, `cube`, `rocket`, `wormhole`,
