@@ -709,9 +709,10 @@ the API. Every 15 minutes the lamp takes four replies 15 seconds apart
 and keeps the one that arrived fastest (about 16 queries an hour); time is
 UTC only. With a pool name the four replies can come from different
 servers and the one furthest ahead wins, so one fixed server (ideally the
-router) gives the steadiest result. Changes apply without a reboot, and an unreachable server never disturbs the lamp
-(it just reports `synced:false`). A full factory reset clears the settings; a
-Wi-Fi reset keeps them.
+router) gives the steadiest result. Changes apply without a reboot, and
+an unreachable server never disturbs the lamp (it just reports
+`synced:false`). A full factory reset clears the settings; a Wi-Fi reset
+keeps them.
 
 ```bash
 curl -X POST http://<lamp>/api/ntp -d '{"enabled":true,"server":"192.168.1.1"}'   # admin key when paired
