@@ -100,13 +100,19 @@ static esp_err_t api_info_handler(httpd_req_t *req)
         "\"logicalW\":%d,\"logicalH\":%d,"
         "\"pixelGroupW\":%d,\"pixelGroupH\":%d,"
         "\"rotation\":%d,\"origin\":%d,\"serpentine\":%s,\"serpentineAxis\":%d,"
-        "\"buttonPwrPin\":%ld,\"buttonNextPin\":%ld,\"buttonPrevPin\":%ld}",
+        "\"buttonPwrPin\":%ld,\"buttonNextPin\":%ld,\"buttonPrevPin\":%ld,"
+        "\"timedScenes\":%s}",
         vendor, api_ver, CONFIG_PLAIIIN_FIRMWARE_VERSION,
         node_name, device_id_get(), (long)led_pin, (long)led_clk_pin, led_count,
         led_type_str, lamp_type, lamp_form, model_name, model_version,
         phys_w, phys_h, logical_w, logical_h, px_group_w, px_group_h,
         rotation, origin, serpentine ? "true" : "false", serp_axis,
-        (long)btn_pwr, (long)btn_next, (long)btn_prev);
+        (long)btn_pwr, (long)btn_next, (long)btn_prev,
+#ifdef CONFIG_PLAIIIN_TIMED_SCENES
+        "true");
+#else
+        "false");
+#endif
     if (n < 0 || n >= (int)sizeof(json)) {
         ESP_LOGW(TAG, "info json truncated (%d/%u)", n, (unsigned)sizeof(json));
     }

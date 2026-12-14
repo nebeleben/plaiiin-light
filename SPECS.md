@@ -248,6 +248,11 @@ image, colour, brightness), stored on the lamp and recalled with one call:
 normal fades. Every field is optional, so partial "mood" scenes work. Up to 32.
 Power isn't part of a scene: activating one, like changing the effect, leaves
 the lamp on or off (an explicit `on` written via PUT is still honoured).
+A scene may carry a timeline (`cues`, `loop`, `fade`): up to 16 cues, times to
+0.1 s, `at` up to 86400 s, `fade` 0-3600 s, `loop` 1-3600 s, 16 tunes per
+look, 4096 bytes per document. The lamp validates and stores it on every
+build; a save without those keys keeps the stored timeline; `GET /api`
+reports `timedScenes` (whether the player is built in).
 
 The complete HTTP contract is also served machine-readably at `GET /api/openapi.json`
 (OpenAPI 3, source `docs/openapi.json`).

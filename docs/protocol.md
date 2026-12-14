@@ -76,7 +76,7 @@ Stable endpoints. Newer endpoints are added in the companion specs.
 
 | Method | Path | Returns / Body |
 |---|---|---|
-| GET  | `/api`              | Device info — `vendor`, `apiVersion`, `firmwareVersion`, `nodeName`, `deviceId`, `ledPin`, `ledClkPin`, `ledCount`, `ledType`, `lampType`, `lampForm`, `modelName`, `modelVersion`, `physicalW/H`, `logicalW/H`, `pixelGroupW/H`, `rotation`, `origin`, `serpentine`, `serpentineAxis`, button pins. |
+| GET  | `/api`              | Device info — `vendor`, `apiVersion`, `firmwareVersion`, `nodeName`, `deviceId`, `ledPin`, `ledClkPin`, `ledCount`, `ledType`, `lampType`, `lampForm`, `modelName`, `modelVersion`, `physicalW/H`, `logicalW/H`, `pixelGroupW/H`, `rotation`, `origin`, `serpentine`, `serpentineAxis`, button pins, `timedScenes` (whether the lamp plays timed scenes). |
 | GET  | `/api/state`        | `{on, color:[r,g,b], mode, brightness, currentScript?, scene?}` — `scene` (2.7.0): the scene last activated, while the lamp still shows it, else `null` (see [Scenes](#scenes-apiscenes)) |
 | GET  | `/api/whoami`       | `{role, paired}` — see sharing-api; an `ai` key also gets `{perms, maxBrightness, onlyWhenOn}`. |
 | GET  | `/api/openapi.json` | The whole HTTP contract as **OpenAPI 3** (source: [`openapi.json`](openapi.json)), served `Content-Encoding: gzip`. No auth — so an AI agent or tool-binding client can bind every operation from the lamp itself, before pairing. |
@@ -145,12 +145,46 @@ written with `PUT` is still honoured, for integrations that want a deliberate
 
 | Method | Path | Role | Body / Returns |
 |---|---|---|---|
-| GET    | `/api/scenes`                  | user    | `{scenes:[{name, scene}]}` — every scene with its document. |
+| GET    | `/api/scenes`                  | user    | `{scenes:[{name, scene}]}` — every scene with its document (sent in chunks, one document at a time; a corrupt file is skipped). |
 | GET    | `/api/scenes/<name>`           | user    | The document. |
-| PUT    | `/api/scenes/<name>`           | creator | The document (validated, overwrites). `507` at the cap. |
+| PUT    | `/api/scenes/<name>`           | creator | The document (validated, overwrites; at most 4096 bytes). `507` at the cap. A timeline in the document is checked too (see below). |
 | DELETE | `/api/scenes/<name>`           | creator | — |
 | POST   | `/api/scenes/<name>/capture`   | creator | Snapshot the lamp's **current** state under `<name>`; returns `{status, name, scene}`. |
 | POST   | `/api/scenes/<name>/activate`  | user    | Apply it. Returns `{status, scene}`; `404` for a missing scene/script/image. |
+
+**Timed scenes.** A scene may also carry a timeline: `cues` (0 to 16 objects),
+`loop` and `fade`. Storing and checking such documents is always built in;
+whether the lamp can play them is `timedScenes` in `GET /api`.
+
+```json
+{ "script": "blaze", "params": {"speed": 2}, "color": [255,140,40], "brightness": 120,
+  "fade": 2, "loop": 3600,
+  "cues": [ { "at": 20, "fade": 3, "script": "calm" },
+            { "at": 1800, "fade": 600, "color": [40,80,255] } ] }
+```
+
+- A cue has `at` (seconds from the start, above 0, at most 86400, strictly
+  ascending), an optional `fade` (seconds, 0 to 3600) and any of `on`, `mode`,
+  `script`, `params`, `image`, `color`, `brightness`. An absent field means keep.
+- `loop`: 1 to 3600 seconds; absent = the scene runs once. The scene's own
+  `fade` (0 to 3600) needs `loop` and must end before the first cue. With a
+  loop every cue starts before it ends and finishes fading by then.
+- Times are kept to 0.1 s. At most 16 tunes (`params` entries) per look, 16
+  cues, 4096 bytes per document (`scene too large` otherwise), 32 scenes.
+- A `PUT` whose document has none of `cues`, `loop`, `fade` replaces the other
+  fields and **keeps the stored timeline**. `"cues": []` without `loop`
+  removes the timeline (the lamp stores the document without `cues` and
+  `fade`).
+- Refusals are `400` with the text in `error`, exactly one of:
+  `cues must be an array of at most 16 objects`,
+  `cue.at must be a number above 0 and at most 86400`, `cue times must rise`,
+  `fade must be a number from 0 to 3600`,
+  `loop must be a number from 1 to 3600`,
+  `a cue must start before the loop ends and finish fading by then`,
+  `fade on the scene needs loop and must end before the first cue`,
+  `a cue with params needs its script`, `at most 16 tunes per look`,
+  `scene too large`; a cue's own malformed field gets the message the scene
+  field has (`brightness must be 0..255`, ...).
 
 Activation applies the fields in the order the lamp needs — content
 (script/image/mode), params, brightness, power (only when the scene sets

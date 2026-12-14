@@ -2371,7 +2371,7 @@
       "get": {
         "operationId": "listScenes",
         "summary": "List saved scenes",
-        "description": "Returns every saved scene with its document, so a client or agent can pick one by content. Role: user.",
+        "description": "Returns every saved scene with its document, so a client or agent can pick one by content. Sent in chunks, one document at a time. Role: user.",
         "responses": {
           "200": {
             "description": "OK",
@@ -2432,7 +2432,7 @@
       "put": {
         "operationId": "saveScene",
         "summary": "Save a scene",
-        "description": "Store an explicit scene document under this name (overwrites). Up to 32 scenes. Role: creator.",
+        "description": "Store an explicit scene document under this name (overwrites). Up to 32 scenes. Role: creator. The document may be up to 4096 bytes and may carry a timeline (cues, loop, fade); a save without those keys keeps the stored timeline.",
         "responses": {
           "200": {
             "description": "OK",
@@ -2896,6 +2896,10 @@
           },
           "buttonPrevPin": {
             "type": "integer"
+          },
+          "timedScenes": {
+            "type": "boolean",
+            "description": "Whether the lamp plays scenes that carry a timeline. It always stores and validates them. Apps offer timed scenes only when this is true."
           }
         }
       },
@@ -3023,7 +3027,7 @@
       },
       "Scene": {
         "type": "object",
-        "description": "A saved lamp state. Every field is optional; an absent field means 'leave as is'. script implies js mode, image implies frame mode; mode is used only when neither is given (e.g. api + color for a solid scene). Power is not part of a scene: activating one leaves the lamp on or off (capture doesn't record it); an explicit `on` is still honoured for deliberate good-night/wake-up scenes.",
+        "description": "A saved lamp state. Every field is optional; an absent field means 'leave as is'. script implies js mode, image implies frame mode; mode is used only when neither is given (e.g. api + color for a solid scene). Power is not part of a scene: activating one leaves the lamp on or off (capture doesn't record it); an explicit `on` is still honoured for deliberate good-night/wake-up scenes. A scene with `cues` and/or `loop` is a timed scene (document at most 4096 bytes); PUT answers 400 with one of: cues must be an array of at most 16 objects; cue.at must be a number above 0 and at most 86400; cue times must rise; fade must be a number from 0 to 3600; loop must be a number from 1 to 3600; a cue must start before the loop ends and finish fading by then; fade on the scene needs loop and must end before the first cue; a cue with params needs its script; at most 16 tunes per look; scene too large.",
         "properties": {
           "on": {
             "type": "boolean",
@@ -3060,6 +3064,75 @@
             "type": "integer",
             "minimum": 0,
             "maximum": 255
+          },
+          "cues": {
+            "type": "array",
+            "maxItems": 16,
+            "description": "Timeline: cues in ascending `at` order. Each cue is a scene look (on, mode, script, params, image, color, brightness) plus `at` and `fade`. Absent field = keep. A PUT without cues, loop and fade keeps the stored timeline; `[]` without `loop` removes it.",
+            "items": {
+              "type": "object",
+              "required": [
+                "at"
+              ],
+              "properties": {
+                "at": {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "maximum": 86400,
+                  "description": "Seconds from the start, kept to 0.1 s; strictly ascending."
+                },
+                "fade": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 3600,
+                  "description": "Seconds the colour, brightness and numeric tunes glide."
+                },
+                "on": {
+                  "type": "boolean"
+                },
+                "mode": {
+                  "type": "string",
+                  "enum": [
+                    "api",
+                    "js",
+                    "frame"
+                  ]
+                },
+                "script": {
+                  "type": "string"
+                },
+                "params": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "number"
+                  },
+                  "description": "At most 16 entries; needs `script`."
+                },
+                "image": {
+                  "type": "string"
+                },
+                "color": {
+                  "$ref": "#/components/schemas/RGB"
+                },
+                "brightness": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 255
+                }
+              }
+            }
+          },
+          "loop": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 3600,
+            "description": "Seconds. Absent = the scene runs once."
+          },
+          "fade": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 3600,
+            "description": "Seconds; glides into the start look at the loop's wrap. Needs `loop` and must end before the first cue."
           }
         }
       },

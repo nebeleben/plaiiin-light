@@ -22,3 +22,7 @@ CONFIG_ESP_WIFI_ENTERPRISE_SUPPORT=n
 # (Tried and rejected: CONFIG_LWIP_IPV6=n — nothing in the firmware speaks
 # IPv6, but the generated sdkconfig keeps it =y on this target for reasons
 # no `select` in the 5.5 Kconfig tree explains; ~30 KB left on the table.)
+
+# Timed scenes: the player does not fit the C5's flash. Storing and checking
+# such scenes stays built in; GET /api reports "timedScenes": false.
+CONFIG_PLAIIIN_TIMED_SCENES=n

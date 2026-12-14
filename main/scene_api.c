@@ -39,7 +39,9 @@
 #include "config_store.h"
 #include "pairing.h"
 #include "swarm.h"
+#include "timeline_json.h"
 #include "cJSON.h"
+#include "esp_http_server.h"
 #include "esp_log.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -114,7 +116,8 @@ static char *recv_body(httpd_req_t *req, size_t max)
 
 // Accepts the document if every KNOWN field has the right shape; unknown
 // fields are tolerated (forward compatibility). Returns NULL or an error text.
-static const char *validate_scene(const cJSON *doc)
+// This is the plain-scene check; a cue is checked with it too.
+static const char *validate_fields(const cJSON *doc)
 {
     if (!cJSON_IsObject(doc)) return "scene must be a JSON object";
     const cJSON *v;
@@ -135,6 +138,33 @@ static const char *validate_scene(const cJSON *doc)
         cJSON *c; cJSON_ArrayForEach(c, v) { if (!cJSON_IsNumber(c)) return "color must be [r,g,b]"; }
     }
     return NULL;
+}
+
+// A cue's own scene fields get the same messages as the scene's.
+static const char *validate_cue_fields(const cJSON *doc)
+{
+    const cJSON *cues = cJSON_GetObjectItem(doc, "cues");
+    if (!cJSON_IsArray(cues)) return NULL;   // tl_from_json names the shape error
+    const cJSON *c;
+    cJSON_ArrayForEach(c, cues) {
+        if (!cJSON_IsObject(c)) continue;
+        const char *bad = validate_fields(c);
+        if (bad) return bad;
+    }
+    return NULL;
+}
+
+// The timeline rules (cues, loop, fade), only when the document has any of them.
+static const char *validate_timeline(const cJSON *doc)
+{
+    if (!tl_json_has_timeline_keys(doc)) return NULL;
+    const char *bad = validate_cue_fields(doc);
+    if (bad) return bad;
+    tl_doc_t *tl = malloc(sizeof *tl);   // ~12 KB: never on a task stack
+    if (!tl) return "out of memory";
+    bad = tl_from_json(doc, tl);
+    free(tl);
+    return bad;
 }
 
 // ---------- capture ---------------------------------------------------------
@@ -421,30 +451,45 @@ int scene_api_activate_next(char *out, size_t cap, const char **why)
 
 // ---------- handlers --------------------------------------------------------
 
+typedef struct {
+    httpd_req_t *req;
+    bool first;
+    bool failed;
+} list_ctx_t;
+
+// One stored document at a time, so 32 documents of 4 KB never sit in memory
+// together: the list is sent in chunks, same JSON as one tree would give.
 static void list_cb(const char *name, void *arg)
 {
-    cJSON *arr = (cJSON *)arg;
+    list_ctx_t *c = (list_ctx_t *)arg;
+    if (c->failed) return;
     char *json = NULL;
-    if (scene_store_read(name, &json, NULL) != ESP_OK) return;
+    size_t len = 0;
+    if (scene_store_read(name, &json, &len) != ESP_OK) return;
     cJSON *doc = cJSON_Parse(json);
+    if (!doc) { free(json); return; }   // corrupt file: skip rather than fail the list
+    cJSON_Delete(doc);
+    size_t cap = len + SCENE_MAX_NAME + 32;
+    char *out = malloc(cap);
+    if (!out) { free(json); c->failed = true; return; }
+    int n = snprintf(out, cap, "%s{\"name\":\"%s\",\"scene\":%s}", c->first ? "" : ",", name, json);
     free(json);
-    if (!doc) return;   // corrupt file: skip rather than fail the list
-    cJSON *entry = cJSON_CreateObject();
-    cJSON_AddStringToObject(entry, "name", name);
-    cJSON_AddItemToObject(entry, "scene", doc);
-    cJSON_AddItemToArray(arr, entry);
+    c->first = false;
+    if (n < 0 || (size_t)n >= cap || httpd_resp_send_chunk(c->req, out, n) != ESP_OK) c->failed = true;
+    free(out);
 }
 
 // GET /api/scenes
 static esp_err_t scenes_list_handler(httpd_req_t *req)
 {
     if (pairing_http_check(req, PL_ROLE_USER) != ESP_OK) return ESP_FAIL;
-    cJSON *root = cJSON_CreateObject();
-    cJSON *arr = cJSON_AddArrayToObject(root, "scenes");
-    scene_store_list(list_cb, arr);
-    esp_err_t r = send_json(req, root);
-    cJSON_Delete(root);
-    return r;
+    httpd_resp_set_type(req, "application/json");
+    list_ctx_t ctx = { .req = req, .first = true, .failed = false };
+    if (httpd_resp_send_chunk(req, "{\"scenes\":[", HTTPD_RESP_USE_STRLEN) != ESP_OK) return ESP_FAIL;
+    scene_store_list(list_cb, &ctx);
+    if (ctx.failed) return ESP_FAIL;   // the connection is closed; a half list must not look complete
+    if (httpd_resp_send_chunk(req, "]}", HTTPD_RESP_USE_STRLEN) != ESP_OK) return ESP_FAIL;
+    return httpd_resp_send_chunk(req, NULL, 0);
 }
 
 // GET /api/scenes/<name>
@@ -462,6 +507,31 @@ static esp_err_t scene_get_handler(httpd_req_t *req)
     return ESP_OK;
 }
 
+// A save without cues, loop and fade replaces the plain fields and keeps the
+// timeline stored under that name: the apps that do not know cues save this way.
+static void keep_stored_timeline(const char *name, cJSON *doc)
+{
+    char *json = NULL;
+    if (scene_store_read(name, &json, NULL) != ESP_OK) return;
+    cJSON *old = cJSON_Parse(json);
+    free(json);
+    if (!old) return;
+    static const char *keys[] = { "cues", "loop", "fade" };
+    for (int i = 0; i < 3; i++) {
+        cJSON *v = cJSON_GetObjectItem(old, keys[i]);
+        if (v) cJSON_AddItemToObject(doc, keys[i], cJSON_Duplicate(v, true));
+    }
+    cJSON_Delete(old);
+}
+
+// "cues": [] stores nothing; without a loop a fade means nothing either.
+static void drop_empty_timeline(cJSON *doc)
+{
+    const cJSON *cues = cJSON_GetObjectItem(doc, "cues");
+    if (cJSON_IsArray(cues) && cJSON_GetArraySize(cues) == 0) cJSON_DeleteItemFromObject(doc, "cues");
+    if (!cJSON_GetObjectItem(doc, "loop")) cJSON_DeleteItemFromObject(doc, "fade");
+}
+
 // PUT /api/scenes/<name>  body: the scene document
 static esp_err_t scene_put_handler(httpd_req_t *req)
 {
@@ -474,11 +544,17 @@ static esp_err_t scene_put_handler(httpd_req_t *req)
     cJSON *doc = cJSON_Parse(body);
     free(body);
     if (!doc) return send_err_json(req, 400, "invalid JSON");
-    const char *bad = validate_scene(doc);
+    // The plain fields first (their own messages), then the merge, then the
+    // timeline rules on what will really be stored.
+    const char *bad = validate_fields(doc);
+    if (!bad && !tl_json_has_timeline_keys(doc)) keep_stored_timeline(name, doc);
+    if (!bad) bad = validate_timeline(doc);
     if (bad) { cJSON_Delete(doc); return send_err_json(req, 400, bad); }
+    drop_empty_timeline(doc);
     char *norm = cJSON_PrintUnformatted(doc);   // store normalised
     cJSON_Delete(doc);
     if (!norm) return send_err_json(req, 500, "OOM");
+    if (strlen(norm) > SCENE_MAX_BYTES) { free(norm); return send_err_json(req, 400, "scene too large"); }
     esp_err_t err = scene_store_write(name, norm, strlen(norm));
     free(norm);
     if (err == ESP_ERR_NO_MEM) return send_err_json(req, 507, "scene limit reached");

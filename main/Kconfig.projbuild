@@ -196,4 +196,17 @@ menu "PlaiiinLightOS Configuration"
                 characters from A-Z a-z 0-9 . - (no port, no IPv6 literal).
     endmenu
 
+    menu "Timed scenes"
+
+        config PLAIIIN_TIMED_SCENES
+            bool "Play scenes that carry a timeline (cues)"
+            default y
+            help
+                A scene may hold up to 16 cues that change the look over time.
+                Storing and checking such documents is always built in; this
+                switches the player on. Reported as "timedScenes" by GET /api,
+                so apps offer the feature only on lamps that have it. Off on
+                the ESP32-C5 (no flash left).
+    endmenu
+
 endmenu

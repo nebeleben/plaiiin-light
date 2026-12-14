@@ -8,7 +8,7 @@
 #include <stddef.h>
 
 #define SCENE_MAX_NAME   32      // [A-Za-z0-9_-]
-#define SCENE_MAX_BYTES  2048    // a scene is a few hundred bytes; cap abuse
+#define SCENE_MAX_BYTES  4096    // a plain scene is a few hundred bytes; a timed one with 16 cues needs more
 #define SCENE_MAX_COUNT  32
 
 bool      scene_store_name_valid(const char *name);
