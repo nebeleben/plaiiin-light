@@ -68,6 +68,8 @@ def test_get_shape(lamp):
 
 
 def test_post_stores_and_echoes(lamp, restore):
+    # An unchanged POST keeps the running client, so start from other settings.
+    _post(lamp, {"enabled": False, "server": "192.168.1.2"})
     on = _post(lamp, {"enabled": True, "server": HOST})
     assert on["enabled"] is True
     assert on["server"] == HOST
@@ -116,6 +118,19 @@ def test_user_key_reads_but_cannot_change(lamp, restore, user_key):
     assert lamp.get("/api/ntp", token=user_key).status_code == 200
     r = lamp.post("/api/ntp", token=user_key, json={"enabled": False})
     assert r.status_code == 403, r.text
+
+
+def test_unchanged_post_keeps_the_sync(lamp, restore):
+    server = os.environ.get("NTP_SERVER")
+    if not server:
+        pytest.skip("NTP_SERVER not set")
+    _post(lamp, {"enabled": True, "server": server})
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline and not _get(lamp)["synced"]:
+        time.sleep(1)
+    assert _get(lamp)["synced"], "no sync within 20 s"
+    again = _post(lamp, {"enabled": True, "server": server})
+    assert again["synced"] is True
 
 
 def test_unreachable_server_leaves_the_lamp_responsive(lamp, restore):

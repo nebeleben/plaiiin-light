@@ -60,11 +60,34 @@ static int64_t get_last_sync(void)
     return us;
 }
 
-static void on_sync(struct timeval *tv)
+/* Burst state. Only touched on the lwIP thread inside sntp_sync_time, and in
+ * start_locked() while the client is stopped, so it needs no lock. */
+static time_burst_t s_burst;
+
+/* Replaces ESP-IDF's weak sntp_sync_time. lwIP calls it on its own thread for
+ * every accepted reply, with the server's transmit time. Must not block and
+ * must not take s_lock (stop_locked() waits for the lwIP thread under it). */
+void sntp_sync_time(struct timeval *tv)
 {
-    (void)tv;
-    set_last_sync(esp_timer_get_time());
-    ESP_LOGI(TAG, "time synced from %s", s_host);
+    int64_t mono = esp_timer_get_time();
+    int64_t server_us = (int64_t)tv->tv_sec * 1000000LL + tv->tv_usec;
+    time_burst_step_t st = time_burst_sample(&s_burst, server_us, mono);
+
+    if (st.set_clock) {
+        struct timeval before;
+        gettimeofday(&before, NULL);
+        int64_t now_us = st.off_us + esp_timer_get_time();
+        struct timeval now = { .tv_sec = (time_t)(now_us / 1000000LL),
+                               .tv_usec = (suseconds_t)(now_us % 1000000LL) };
+        int64_t step_us = now_us - ((int64_t)before.tv_sec * 1000000LL + before.tv_usec);
+        settimeofday(&now, NULL);
+        sntp_set_sync_status(SNTP_SYNC_STATUS_COMPLETED);
+        set_last_sync(esp_timer_get_time());
+        ESP_LOGI(TAG, "time set from %s, step %lld ms", s_host, (long long)(step_us / 1000));
+    } else {
+        ESP_LOGD(TAG, "reply from %s, clock left as is", s_host);
+    }
+    sntp_set_sync_interval(st.burst_done ? TIME_SYNC_INTERVAL_MS : TIME_BURST_GAP_MS);
 }
 
 static void read_settings(bool *on, char host[TIME_HOST_CAP])
@@ -83,18 +106,18 @@ static esp_err_t start_locked(void)
 
     memcpy(s_host, host, sizeof(s_host));
     set_last_sync(0);
+    time_burst_reset(&s_burst);   // the client is stopped: no lwIP thread touches it
     sntp_set_sync_interval(TIME_SYNC_INTERVAL_MS);   // before the client starts
     esp_sntp_config_t cfg = ESP_NETIF_SNTP_DEFAULT_CONFIG(s_host);
     cfg.wait_for_sync = false;   // nobody blocks on a sync; skip the semaphore
-    cfg.sync_cb = on_sync;
     esp_err_t err = esp_netif_sntp_init(&cfg);
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "time sync could not start: %s", esp_err_to_name(err));
         return err;
     }
     s_running = true;
-    ESP_LOGI(TAG, "time sync on: %s, every %u min", s_host,
-             (unsigned)(TIME_SYNC_INTERVAL_MS / 60000u));
+    ESP_LOGI(TAG, "time sync on: %s, %d replies every %u min", s_host,
+             TIME_BURST_SAMPLES, (unsigned)(TIME_SYNC_INTERVAL_MS / 60000u));
     return ESP_OK;
 }
 
@@ -237,6 +260,9 @@ static esp_err_t ntp_post_handler(httpd_req_t *req)
     bool on;
     char host[TIME_HOST_CAP];
     read_settings(&on, host);
+    const bool was_on = on;
+    char was_host[TIME_HOST_CAP];
+    memcpy(was_host, host, sizeof(was_host));
     bool want_on = cJSON_IsTrue(enabled);
     time_set_result_t res = time_settings_apply(&on, host,
                                                 enabled ? &want_on : NULL,
@@ -249,7 +275,10 @@ static esp_err_t ntp_post_handler(httpd_req_t *req)
         httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "could not store setting");
         return ESP_FAIL;
     }
-    time_sync_restart();   // logs its own failures; the stored settings stand
+    // Restart only when something changed; an identical POST keeps the running
+    // client (and its sync). start() is a no-op while it runs.
+    if (on != was_on || strcmp(host, was_host) != 0) time_sync_restart();
+    else time_sync_start();   // logs its own failures; the stored settings stand
     return ntp_send_status(req);
 }
 

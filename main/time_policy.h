@@ -1,6 +1,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stdint.h>
 #include <stddef.h>
 #include <string.h>
 
@@ -70,4 +71,69 @@ static inline const char *time_set_message(time_set_result_t r)
     default:
         return NULL;
     }
+}
+
+/* ---- Several replies per sync -------------------------------------------
+ * lwIP sets the clock from the server's transmit time without correcting for
+ * the trip, so a reply can only make the clock late, never early. Per sync
+ * the lamp takes a short burst of replies and keeps the one that gives the
+ * latest clock, i.e. the one that was delayed least. */
+
+#define TIME_BURST_SAMPLES    4          /* replies per sync */
+#define TIME_BURST_GAP_MS     15000u     /* between replies in a burst (IDF minimum) */
+#define TIME_BURST_MAX_AGE_US 120000000  /* a burst older than this is abandoned */
+
+/* One sync = a burst of replies. Times in microseconds. */
+typedef struct {
+    bool    have_clock;     /* the clock was set at least once since the client started */
+    bool    live;           /* this burst sets the clock as it goes (the first burst) */
+    int     count;          /* replies taken in the current burst; 0 = between bursts */
+    int64_t first_mono_us;  /* monotonic time of the burst's first reply */
+    int64_t best_off_us;    /* largest (server time - monotonic time) seen in the burst */
+} time_burst_t;
+
+typedef struct {
+    bool    set_clock;      /* set the clock to off_us + monotonic now */
+    int64_t off_us;         /* valid when set_clock */
+    bool    burst_done;     /* true: next request after TIME_SYNC_INTERVAL_MS,
+                               false: after TIME_BURST_GAP_MS */
+} time_burst_step_t;
+
+/* Reset to "client just started". */
+static inline void time_burst_reset(time_burst_t *b)
+{
+    memset(b, 0, sizeof(*b));
+}
+
+/* Feed one reply: the server's time and the monotonic clock at the moment it
+ * was processed. */
+static inline time_burst_step_t time_burst_sample(time_burst_t *b,
+                                                  int64_t server_us, int64_t mono_us)
+{
+    int64_t off = server_us - mono_us;
+    bool improved;
+
+    if (b->count > 0 && mono_us - b->first_mono_us > TIME_BURST_MAX_AGE_US) {
+        b->count = 0;   /* abandoned: nothing is applied from it */
+    }
+    if (b->count == 0) {
+        b->first_mono_us = mono_us;
+        b->best_off_us = off;
+        b->count = 1;
+        b->live = !b->have_clock;
+        improved = true;
+    } else {
+        b->count++;
+        improved = off > b->best_off_us;
+        if (improved) b->best_off_us = off;
+    }
+
+    time_burst_step_t st;
+    st.burst_done = b->count >= TIME_BURST_SAMPLES;
+    st.set_clock = b->live ? improved : st.burst_done;
+    st.off_us = b->best_off_us;
+
+    if (st.set_clock) b->have_clock = true;
+    if (st.burst_done) b->count = 0;
+    return st;
 }

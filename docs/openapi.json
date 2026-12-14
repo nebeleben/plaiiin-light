@@ -2286,7 +2286,7 @@
       "get": {
         "operationId": "getNtp",
         "summary": "Time sync (NTP) settings and state",
-        "description": "Whether the lamp keeps its time from a time server, which server, and the current state. `lastSyncAgeS` is null until the first sync; `now` (ms since the Unix epoch, UTC) is null while not synced. Off by default; the lamp re-syncs about every 15 minutes; UTC only; there is no built-in default server. Role: user.",
+        "description": "Whether the lamp keeps its time from a time server, which server, and the current state. `lastSyncAgeS` is null until the first sync; `now` (ms since the Unix epoch, UTC) is null while not synced. Off by default; every 15 minutes the lamp takes four replies 15 seconds apart and keeps the one that arrived fastest (about 16 queries an hour); UTC only; there is no built-in default server. Role: user.",
         "tags": [
           "system"
         ],

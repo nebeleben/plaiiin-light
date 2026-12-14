@@ -705,7 +705,7 @@ on/off.
 The lamp can keep its clock from a time server. It is **off by default** and
 there is no built-in default server: switch it on with a server (host name or
 IPv4 address, up to 63 characters) on the `/ntp` page, in the apps, or over
-the API. The lamp re-syncs about every 15 minutes; time is UTC only. Changes
+the API. Every 15 minutes the lamp takes four replies 15 seconds apart and keeps the one that arrived fastest (about 16 queries an hour); time is UTC only. Changes
 apply without a reboot, and an unreachable server never disturbs the lamp
 (it just reports `synced:false`). A full factory reset clears the settings; a
 Wi-Fi reset keeps them.
