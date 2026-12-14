@@ -21,6 +21,7 @@
 #define TL_MIN_LOOP_MS   1000
 #define TL_MAX_LOOP_MS   3600000
 #define TL_GLIDE_STEP_MS 40
+#define TL_CUE_BASE      (-2)   /* content_cue: the effect the lamp was already running */
 
 typedef enum { TL_KEEP = 0, TL_SCRIPT, TL_IMAGE, TL_API } tl_content_t;
 typedef struct { char name[TL_NAME_CAP]; float value; } tl_param_t;
@@ -163,19 +164,38 @@ static inline int tl__param_index(const tl_look_t *l, const char *name)
     return -1;
 }
 
+/* Where a tune comes from when no earlier look of the effect's run names it. */
+typedef struct {
+    const tl_look_t *base;       /* the running effect's own values (run-once), or NULL */
+    const int *wrap; int n_wrap; /* looks of the previous round (loop), in order */
+} tl__prior_t;
+
 /* Value of a tune after chain[c] (indices of looks of one uninterrupted effect). */
-static inline float tl__param_value(const tl_doc_t *d, const int *chain, int c,
-                                    const char *name, int64_t t, bool *glide)
+static inline float tl__param_value(const tl_doc_t *d, const int *chain, int c, const char *name,
+                                    int64_t t, const tl__prior_t *pr, bool *glide)
 {
     const tl_look_t *l = tl__look(d, chain[c]);
-    float to = l->params[tl__param_index(l, name)].value;
+    float to = l->params[tl__param_index(l, name)].value, from = to;
     *glide = false;
     if (l->fade_ms <= 0 || t >= (int64_t)l->at_ms + l->fade_ms) return to;
     int k = c - 1;
     while (k >= 0 && tl__param_index(tl__look(d, chain[k]), name) < 0) k--;
-    if (k < 0) return to;   /* the effect just started: cut */
-    bool g;
-    float from = tl__param_value(d, chain, k, name, l->at_ms, &g);
+    if (k >= 0) {
+        bool g;
+        from = tl__param_value(d, chain, k, name, l->at_ms, pr, &g);
+    } else {
+        bool found = false;
+        for (int w = pr->n_wrap - 1; w >= 0 && !found; w--) {   /* the previous round has finished */
+            const tl_look_t *wl = tl__look(d, pr->wrap[w]);
+            int i = tl__param_index(wl, name);
+            if (i >= 0) { from = wl->params[i].value; found = true; }
+        }
+        if (!found && pr->base) {
+            int i = tl__param_index(pr->base, name);
+            if (i >= 0) { from = pr->base->params[i].value; found = true; }
+        }
+        if (!found) return to;   /* nothing to glide from: cut */
+    }
     if (from != to) *glide = true;
     return from + (to - from) * (float)(t - l->at_ms) / (float)l->fade_ms;
 }
@@ -281,6 +301,31 @@ static inline void tl_eval(const tl_doc_t *d, const tl_look_t *base, int64_t pos
     out->content_cue = (int16_t)(chain[0] - 1);
     out->content_since_ms = (int32_t)(t - tl__look(d, chain[0])->at_ms);
 
+    tl__prior_t pr = { NULL, NULL, 0 };
+    int wrap[TL_MAX_CUES + 1];
+    if (d->loop_ms > 0) {
+        /* the same effect running at the end of the circle carries its tunes over the wrap */
+        int last = tl__prev_named(d, TL__CONTENT, d->n_cues + 1);
+        if (tl__prev_named(d, TL__CONTENT, chain[0]) < 0 && last > j &&
+            tl__same_content(tl__look(d, last), cl)) {
+            int m = 0;
+            for (int k = last;; ) {
+                wrap[m++] = k;
+                int p = tl__prev_named(d, TL__CONTENT, k);
+                if (p <= j || !tl__same_content(tl__look(d, p), cl)) break;
+                k = p;
+            }
+            for (int a = 0, b = m - 1; a < b; a++, b--) { int x = wrap[a]; wrap[a] = wrap[b]; wrap[b] = x; }
+            pr.wrap = wrap; pr.n_wrap = m;
+        }
+    } else if (chain[0] > 0 && cl->content == TL_SCRIPT && base && base->content == TL_SCRIPT &&
+               strcmp(base->script, cl->script) == 0) {
+        /* a cue naming the effect the lamp already runs continues it */
+        pr.base = base;
+        out->content_cue = TL_CUE_BASE;
+        out->content_since_ms = (int32_t)t;
+    }
+
     if (cl->content != TL_SCRIPT) return;
     for (int c = 0; c < n; c++) {
         const tl_look_t *l = tl__look(d, chain[c]);
@@ -297,7 +342,7 @@ static inline void tl_eval(const tl_doc_t *d, const tl_look_t *base, int64_t pos
             tl_param_out_t *o = &out->params[out->n_params++];
             strcpy(o->name, name);
             o->target = ll->params[tl__param_index(ll, name)].value;
-            o->value = tl__param_value(d, chain, last, name, t, &g);
+            o->value = tl__param_value(d, chain, last, name, t, &pr, &g);
             out->gliding |= g;
         }
     }
@@ -320,8 +365,8 @@ static inline tl_pos_t tl_position(const tl_doc_t *d, bool has_clock, int64_t no
     return p;
 }
 
-/* TL_GLIDE_STEP_MS inside a glide, else ms to the next cue or the wrap;
- * -1 when a run-once scene has nothing more to do. */
+/* TL_GLIDE_STEP_MS inside a glide, else ms to the next cue, the wrap or the end
+ * of a run-once scene; -1 once a run-once scene is at its end. */
 static inline int32_t tl_next_wake_ms(const tl_doc_t *d, int64_t pos_ms)
 {
     for (int i = 0; i <= d->n_cues; i++) {
@@ -332,6 +377,6 @@ static inline int32_t tl_next_wake_ms(const tl_doc_t *d, int64_t pos_ms)
     }
     for (int i = 1; i <= d->n_cues; i++)
         if (d->cues[i - 1].at_ms > pos_ms) return (int32_t)(d->cues[i - 1].at_ms - pos_ms);
-    if (d->loop_ms > 0) return (int32_t)(d->loop_ms - pos_ms);
-    return -1;
+    int32_t len = tl_length_ms(d);
+    return pos_ms < len ? (int32_t)(len - pos_ms) : -1;
 }

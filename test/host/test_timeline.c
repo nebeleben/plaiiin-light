@@ -281,6 +281,7 @@ static void test_next_wake(void)
     assert(tl_next_wake_ms(&D, 2000) == 8000);
     assert(tl_next_wake_ms(&D, 12000) == TL_GLIDE_STEP_MS);
     assert(tl_next_wake_ms(&D, 20000) < 0);
+    assert(tl_next_wake_ms(&D, 19990) == TL_GLIDE_STEP_MS);
     D.loop_ms = 60000;
     assert(tl_next_wake_ms(&D, 25000) == 35000);
     assert(tl_next_wake_ms(&D, 59000) == 1000);
@@ -367,6 +368,74 @@ static void test_validate(void)
     assert(tl_validate(&D) == NULL);
 }
 
+static void tunes_glide_from_base_when_a_cue_continues_its_effect(void)
+{
+    reset();
+    tl_look_t base = {0};
+    set_script(&base, "a"); set_param(&base, "speed", 1);
+    tl_look_t *c = cue(10000, 10000);
+    set_script(c, "a"); set_param(c, "speed", 3);
+    tl_state_t s = E_(&base, 15000);
+    assert(s.params[0].value == 2.0f && s.params[0].target == 3.0f && s.gliding);
+    assert(s.content_cue == TL_CUE_BASE && s.content_since_ms == 15000);
+    assert(E_(&base, 20000).params[0].value == 3.0f);
+}
+
+static void a_cue_naming_another_effect_than_base_cuts(void)
+{
+    reset();
+    tl_look_t base = {0};
+    set_script(&base, "a"); set_param(&base, "speed", 1);
+    tl_look_t *c = cue(10000, 10000);
+    set_script(c, "b"); set_param(c, "speed", 3);
+    tl_state_t s = E_(&base, 12000);
+    assert(s.params[0].value == 3.0f && s.content_cue == 0 && s.content_since_ms == 2000);
+}
+
+static void start_look_owns_the_clock_even_when_base_runs_the_effect(void)
+{
+    reset();
+    tl_look_t base = {0};
+    set_script(&base, "a");
+    set_script(&D.start, "a");
+    tl_state_t s = E_(&base, 4000);
+    assert(s.content_cue == -1 && s.content_since_ms == 4000);
+}
+
+static void tunes_glide_round_the_loop_wrap(void)
+{
+    reset();
+    D.loop_ms = 60000;
+    set_script(&D.start, "a"); set_param(&D.start, "speed", 1);
+    D.start.fade_ms = 10000;
+    tl_look_t *c = cue(30000, 0);
+    set_script(c, "a"); set_param(c, "speed", 3);
+    tl_state_t s = E(5000);
+    assert(s.params[0].value == 2.0f && s.gliding);
+    assert(s.content_cue == -1 && s.content_since_ms == 5000);
+    assert(E(10000).params[0].value == 1.0f);
+}
+
+static void wrap_into_another_effect_cuts_tunes(void)
+{
+    reset();
+    D.loop_ms = 60000;
+    set_script(&D.start, "a"); set_param(&D.start, "speed", 1);
+    D.start.fade_ms = 10000;
+    tl_look_t *c = cue(30000, 0);
+    set_script(c, "b"); set_param(c, "speed", 3);
+    tl_state_t s = E(5000);
+    assert(strcmp(s.script, "a") == 0 && s.params[0].value == 1.0f);
+}
+
+static void next_wake_reaches_the_end_of_a_run_once_scene(void)
+{
+    reset();
+    set_script(cue(10000, 5000), "a");
+    assert(tl_next_wake_ms(&D, 11000) == 4000);
+    assert(tl_next_wake_ms(&D, 15000) == -1);
+}
+
 static int n_tests;
 #define T(f) do { f(); n_tests++; } while (0)
 
@@ -394,6 +463,12 @@ int main(void)
     T(test_position_loop_without_clock_counts_from_start);
     T(test_next_wake);
     T(test_next_wake_scene_fade_at_the_wrap);
+    T(tunes_glide_from_base_when_a_cue_continues_its_effect);
+    T(a_cue_naming_another_effect_than_base_cuts);
+    T(start_look_owns_the_clock_even_when_base_runs_the_effect);
+    T(tunes_glide_round_the_loop_wrap);
+    T(wrap_into_another_effect_cuts_tunes);
+    T(next_wake_reaches_the_end_of_a_run_once_scene);
     T(test_validate);
     printf("test_timeline: %d tests ok\n", n_tests);
     return 0;
