@@ -275,10 +275,13 @@ static esp_err_t ntp_post_handler(httpd_req_t *req)
         httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "could not store setting");
         return ESP_FAIL;
     }
-    // Restart only when something changed; an identical POST keeps the running
-    // client (and its sync). start() is a no-op while it runs.
+    // Restart when something changed. An identical POST keeps a client that
+    // has a sync, but still restarts one that has none (it may sit in lwIP's
+    // retry backoff after an unreachable server); start() is a no-op while
+    // it runs. Both log their own failures; the stored settings stand.
     if (on != was_on || strcmp(host, was_host) != 0) time_sync_restart();
-    else time_sync_start();   // logs its own failures; the stored settings stand
+    else if (get_last_sync() == 0) time_sync_restart();
+    else time_sync_start();
     return ntp_send_status(req);
 }
 

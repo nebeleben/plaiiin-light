@@ -105,8 +105,9 @@ know you did:
 - **Single-button control** — opt-in for lamps with just an on/off button:
   press for power, double-press for the next scene or effect.
 - **Time sync (NTP)** — opt-in: the lamp keeps its clock from a time server
-  you name (ideally your router), every 15 minutes taking four replies 15 seconds apart and keeping the fastest (about 16 queries an hour), UTC only.
-  Set it on the `/ntp` page, in the apps, via `/api/ntp`, or with
+  you name (ideally your router), every 15 minutes taking four replies
+  15 seconds apart and keeping the fastest (about 16 queries an hour), UTC
+  only. Set it on the `/ntp` page, in the apps, via `/api/ntp`, or with
   `CONFIG_PLAIIIN_NTP_SERVER` in a profile.
 - **Pixel grouping & rotation** — gang physical LEDs into logical pixels
   and mount the matrix in any orientation.
