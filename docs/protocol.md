@@ -183,6 +183,8 @@ whether the lamp can play them is `timedScenes` in `GET /api`.
   `a cue must start before the loop ends and finish fading by then`,
   `fade on the scene needs loop and must end before the first cue`,
   `a cue with params needs its script`, `at most 16 tunes per look`,
+  `name too long` (an effect or image name over 48 characters, a tune name
+  over 32; nothing is truncated),
   `scene too large`; a cue's own malformed field gets the message the scene
   field has (`brightness must be 0..255`, ...).
 

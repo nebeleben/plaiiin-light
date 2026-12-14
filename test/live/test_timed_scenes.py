@@ -56,10 +56,9 @@ def effects(lamp):
     return names[0], names[1]
 
 
-def _message(r):
-    """The error text. The scene routes answer {"error": text, "code": n}."""
-    body = r.json()
-    return body.get("message", body.get("error"))
+def _is_error(r, message):
+    """The scene routes answer 400 {"error": text, "code": 400}, exactly."""
+    return r.status_code == 400 and r.json() == {"error": message, "code": 400}
 
 
 def _timed(a, b):
@@ -100,6 +99,7 @@ def _bad_rows():
     scene_fade = "fade on the scene needs loop and must end before the first cue"
     needs = "a cue with params needs its script"
     tunes = "at most 16 tunes per look"
+    name = "name too long"
     return [
         ("cues-not-array", lambda a, b: {"cues": "x"}, cues),
         ("too-many-cues", lambda a, b: {"cues": [{"at": i + 1} for i in range(17)]}, cues),
@@ -126,6 +126,9 @@ def _bad_rows():
         ("params-with-image", lambda a, b: {"cues": [{"at": 5, "image": "img-001", "params": {"speed": 1}}]}, needs),
         ("tunes-in-cue", lambda a, b: {"cues": [{"at": 5, "script": b, "params": _many_tunes(17)}]}, tunes),
         ("tunes-in-start-look", lambda a, b: {"script": a, "params": _many_tunes(17), "loop": 60}, tunes),
+        ("script-name-49", lambda a, b: {"cues": [{"at": 5, "script": "s" * 49}]}, name),
+        ("image-name-49", lambda a, b: {"cues": [{"at": 5, "image": "i" * 49}]}, name),
+        ("tune-name-33", lambda a, b: {"cues": [{"at": 5, "script": b, "params": {"t" * 33: 1}}]}, name),
         ("cue-brightness", lambda a, b: {"cues": [{"at": 5, "brightness": 300}]}, "brightness must be 0..255"),
         ("cue-color", lambda a, b: {"cues": [{"at": 5, "color": [1, 2]}]}, "color must be [r,g,b]"),
         ("cue-script-type", lambda a, b: {"cues": [{"at": 5, "script": 7}]}, "script must be a string"),
@@ -136,8 +139,7 @@ def _bad_rows():
                          ids=[i for i, _, _ in _bad_rows()])
 def test_validation_messages(scenes, effects, make, message):
     r = scenes.put("tl-bad", make(*effects))
-    assert r.status_code == 400, r.text
-    assert _message(r) == message
+    assert _is_error(r, message), (r.status_code, r.text)
     assert scenes.get("tl-bad").status_code == 404, "a refused document must not be stored"
 
 
@@ -150,6 +152,23 @@ def test_put_without_timeline_keys_keeps_the_timeline(scenes, effects):
     assert "script" not in got and "color" not in got, "the plain fields are replaced"
     for key in ("cues", "loop", "fade"):
         assert got[key] == doc[key]
+
+
+def test_longest_names_are_accepted(scenes):
+    doc = {"script": "s" * 48, "cues": [{"at": 5, "script": "c" * 48, "params": {"t" * 32: 1}},
+                                        {"at": 9, "image": "i" * 48}]}
+    r = scenes.put("tl-names", doc)
+    assert r.status_code == 200, r.text
+    assert scenes.get("tl-names").json() == doc
+
+
+def test_put_without_timeline_keys_keeps_a_large_timeline(scenes, effects):
+    text = _big(effects[0], 4000)
+    assert scenes.put_raw("tl-keepbig", text).status_code == 200
+    assert scenes.put("tl-keepbig", {"brightness": 90}).status_code == 200
+    got = scenes.get("tl-keepbig").json()
+    assert got["brightness"] == 90
+    assert got["cues"] == json.loads(text)["cues"] and len(got["cues"]) == 16
 
 
 def test_empty_cues_removes_the_timeline(scenes, effects):
@@ -207,7 +226,7 @@ def test_large_documents(lamp, scenes, effects):
     for i in range(8):
         assert listed[f"tl-big-{i}"] == json.loads(text)
     r = scenes.put_raw("tl-big-over", _big(a, LIMIT + 1))
-    assert r.status_code == 400, r.text
+    assert _is_error(r, "body missing or too large"), (r.status_code, r.text)
     assert scenes.get("tl-big-over").status_code == 404
 
 
@@ -219,8 +238,7 @@ def test_save_that_grows_past_the_limit_is_refused(scenes, effects):
     # more fields than fit beside it is refused, and the stored scene stays
     assert scenes.put_raw("tl-grow", json.dumps(near, separators=(",", ":"))).status_code == 200
     r = scenes.put("tl-grow", {"note": "y" * 300})
-    assert r.status_code == 400, r.text
-    assert _message(r) == "scene too large"
+    assert _is_error(r, "scene too large"), (r.status_code, r.text)
     assert "cues" in scenes.get("tl-grow").json()
 
 

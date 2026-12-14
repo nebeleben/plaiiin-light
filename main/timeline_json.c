@@ -8,6 +8,7 @@
 #define MSG_FADE  "fade must be a number from 0 to 3600"
 #define MSG_LOOP  "loop must be a number from 1 to 3600"
 #define MSG_TUNES "at most 16 tunes per look"
+#define MSG_NAME  "name too long"
 
 // Seconds -> milliseconds, to 100 ms. Clamped so a silly value cannot overflow;
 // tl_validate then rejects whatever is out of range.
@@ -47,6 +48,8 @@ static const char *look_from_json(const cJSON *o, tl_look_t *l)
     const cJSON *script = cJSON_GetObjectItem(o, "script");
     const cJSON *image  = cJSON_GetObjectItem(o, "image");
     const cJSON *mode   = cJSON_GetObjectItem(o, "mode");
+    if (str_set(script) && strlen(script->valuestring) >= TL_NAME_CAP) return MSG_NAME;
+    if (str_set(image) && strlen(image->valuestring) >= TL_NAME_CAP) return MSG_NAME;
     if (str_set(script)) {
         l->content = TL_SCRIPT;
         snprintf(l->script, sizeof l->script, "%s", script->valuestring);
@@ -66,6 +69,7 @@ static const char *look_from_json(const cJSON *o, tl_look_t *l)
             else if (cJSON_IsBool(p)) d = cJSON_IsTrue(p) ? 1 : 0;
             else continue;
             if (!p->string) continue;
+            if (strlen(p->string) >= TL_PARAM_NAME_CAP) return MSG_NAME;
             tl_param_t *t = &l->params[l->n_params++];
             snprintf(t->name, sizeof t->name, "%s", p->string);
             t->value = (float)d;

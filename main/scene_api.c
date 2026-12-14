@@ -509,19 +509,32 @@ static esp_err_t scene_get_handler(httpd_req_t *req)
 
 // A save without cues, loop and fade replaces the plain fields and keeps the
 // timeline stored under that name: the apps that do not know cues save this way.
-static void keep_stored_timeline(const char *name, cJSON *doc)
+// Returns 0, or an HTTP status when the stored timeline could not be read: the
+// save must then fail rather than overwrite a timed scene with a plain one.
+static int keep_stored_timeline(const char *name, cJSON *doc)
 {
     char *json = NULL;
-    if (scene_store_read(name, &json, NULL) != ESP_OK) return;
+    esp_err_t e = scene_store_read(name, &json, NULL);
+    if (e == ESP_ERR_NOT_FOUND) return 0;   // nothing stored, nothing to keep
+    if (e != ESP_OK) return 500;
+    if (!strstr(json, "\"cues\"") && !strstr(json, "\"loop\"") && !strstr(json, "\"fade\"")) {
+        free(json);
+        return 0;   // a plain scene is stored
+    }
     cJSON *old = cJSON_Parse(json);
     free(json);
-    if (!old) return;
+    if (!old) return 500;
     static const char *keys[] = { "cues", "loop", "fade" };
-    for (int i = 0; i < 3; i++) {
+    int st = 0;
+    for (int i = 0; i < 3 && !st; i++) {
         cJSON *v = cJSON_GetObjectItem(old, keys[i]);
-        if (v) cJSON_AddItemToObject(doc, keys[i], cJSON_Duplicate(v, true));
+        if (!v) continue;
+        cJSON *copy = cJSON_Duplicate(v, true);
+        if (!copy) { st = 500; break; }
+        cJSON_AddItemToObject(doc, keys[i], copy);
     }
     cJSON_Delete(old);
+    return st;
 }
 
 // "cues": [] stores nothing; without a loop a fade means nothing either.
@@ -539,6 +552,17 @@ static esp_err_t scene_put_handler(httpd_req_t *req)
     char name[SCENE_MAX_NAME + 1], action[16];
     if (!split_uri(req->uri, name, sizeof(name), action, sizeof(action)) || action[0])
         return send_err_json(req, 400, "bad scene name (1-32 of A-Z a-z 0-9 _ -)");
+    // A body a little over the cap is read and thrown away first, so the client
+    // gets the answer instead of a reset connection.
+    if (req->content_len > SCENE_MAX_BYTES && req->content_len <= 4 * SCENE_MAX_BYTES) {
+        char sink[256];
+        size_t left = req->content_len;
+        while (left > 0) {
+            int r = httpd_req_recv(req, sink, left < sizeof sink ? left : sizeof sink);
+            if (r <= 0) break;
+            left -= (size_t)r;
+        }
+    }
     char *body = recv_body(req, SCENE_MAX_BYTES);
     if (!body) return send_err_json(req, 400, "body missing or too large");
     cJSON *doc = cJSON_Parse(body);
@@ -547,7 +571,8 @@ static esp_err_t scene_put_handler(httpd_req_t *req)
     // The plain fields first (their own messages), then the merge, then the
     // timeline rules on what will really be stored.
     const char *bad = validate_fields(doc);
-    if (!bad && !tl_json_has_timeline_keys(doc)) keep_stored_timeline(name, doc);
+    if (!bad && !tl_json_has_timeline_keys(doc) && keep_stored_timeline(name, doc))
+        { cJSON_Delete(doc); return send_err_json(req, 500, "could not read the stored scene"); }
     if (!bad) bad = validate_timeline(doc);
     if (bad) { cJSON_Delete(doc); return send_err_json(req, 400, bad); }
     drop_empty_timeline(doc);

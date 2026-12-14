@@ -15,7 +15,8 @@
 
 #define TL_MAX_CUES      16
 #define TL_MAX_PARAMS    16
-#define TL_NAME_CAP      33
+#define TL_NAME_CAP      49   /* script and image names: up to 48 characters */
+#define TL_PARAM_NAME_CAP 33  /* tune names: up to 32 characters */
 #define TL_MAX_AT_MS     86400000
 #define TL_MAX_FADE_MS   3600000
 #define TL_MIN_LOOP_MS   1000
@@ -24,7 +25,7 @@
 #define TL_CUE_BASE      (-2)   /* content_cue: the effect the lamp was already running */
 
 typedef enum { TL_KEEP = 0, TL_SCRIPT, TL_IMAGE, TL_API } tl_content_t;
-typedef struct { char name[TL_NAME_CAP]; float value; } tl_param_t;
+typedef struct { char name[TL_PARAM_NAME_CAP]; float value; } tl_param_t;
 
 typedef struct {                 /* the start look or one cue; has_* false = keep */
     int32_t at_ms, fade_ms;      /* at_ms is 0 for the start look */
@@ -43,7 +44,7 @@ typedef struct {
     int32_t loop_ms;             /* 0 = run once */
 } tl_doc_t;
 
-typedef struct { char name[TL_NAME_CAP]; float value, target; } tl_param_out_t;
+typedef struct { char name[TL_PARAM_NAME_CAP]; float value, target; } tl_param_out_t;
 typedef struct {
     bool has_on, on;
     bool has_color;      uint8_t color[3];
