@@ -1,0 +1,400 @@
+#include <assert.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <string.h>
+#include "timeline.h"
+
+static tl_doc_t D;
+static void reset(void) { memset(&D, 0, sizeof D); }
+
+/* Append a cue (a pointer to it) with the given time and fade. */
+static tl_look_t *cue(int32_t at_ms, int32_t fade_ms)
+{
+    tl_look_t *c = &D.cues[D.n_cues++];
+    memset(c, 0, sizeof *c);
+    c->at_ms = at_ms;
+    c->fade_ms = fade_ms;
+    return c;
+}
+
+static void set_color(tl_look_t *l, int r, int g, int b)
+{
+    l->has_color = true;
+    l->color[0] = (uint8_t)r; l->color[1] = (uint8_t)g; l->color[2] = (uint8_t)b;
+}
+static void set_bright(tl_look_t *l, int v) { l->has_brightness = true; l->brightness = (uint8_t)v; }
+static void set_script(tl_look_t *l, const char *s) { l->content = TL_SCRIPT; strcpy(l->script, s); }
+static void set_param(tl_look_t *l, const char *n, float v)
+{
+    strcpy(l->params[l->n_params].name, n);
+    l->params[l->n_params].value = v;
+    l->n_params++;
+}
+
+static tl_state_t E_(const tl_look_t *base, int64_t pos)
+{
+    tl_state_t s;
+    tl_eval(&D, base, pos, &s);
+    return s;
+}
+#define E(pos) E_(NULL, (pos))
+
+static bool col(const tl_state_t *s, int r, int g, int b)
+{
+    return s->has_color && s->color[0] == r && s->color[1] == g && s->color[2] == b;
+}
+
+static void test_cut_at_cue_time(void)
+{
+    reset();
+    set_color(&D.start, 255, 0, 0);
+    set_color(cue(10000, 0), 0, 0, 255);
+    tl_state_t a = E(9999), b = E(10000);
+    assert(col(&a, 255, 0, 0));
+    assert(col(&b, 0, 0, 255) && !b.gliding);
+}
+
+static void test_glide_is_linear(void)
+{
+    reset();
+    set_bright(&D.start, 100);
+    set_bright(cue(10000, 10000), 200);
+    tl_state_t a = E(15000), b = E(20000);
+    assert(a.has_brightness && a.brightness == 150 && a.gliding);
+    assert(b.brightness == 200 && !b.gliding);
+}
+
+static void test_later_cue_cuts_a_glide_short(void)
+{
+    reset();
+    set_bright(&D.start, 0);
+    set_bright(cue(10000, 10000), 200);
+    set_bright(cue(15000, 10000), 0);
+    assert(E(14000).brightness == 80);
+    assert(E(15000).brightness == 100);
+    assert(E(20000).brightness == 50);
+}
+
+static void test_glide_rounds_to_nearest(void)
+{
+    reset();
+    set_color(&D.start, 0, 10, 255);
+    set_color(cue(1000, 3), 1, 0, 0);
+    tl_state_t s = E(1001);   /* a third of the way */
+    assert(col(&s, 0, 7, 170));
+    s = E(1002);              /* two thirds */
+    assert(col(&s, 1, 3, 85));
+}
+
+static void test_run_once_field_not_named_yet_is_left_alone(void)
+{
+    reset();
+    tl_look_t base = {0};
+    set_color(&base, 10, 20, 30);
+    set_bright(&D.start, 50);
+    set_color(cue(10000, 10000), 110, 120, 130);
+    tl_state_t a = E_(&base, 5000), b = E_(&base, 15000);
+    assert(!a.has_color);
+    assert(a.has_brightness && a.brightness == 50);
+    assert(col(&b, 60, 70, 80));
+}
+
+static void test_run_once_glide_without_base_cuts(void)
+{
+    reset();
+    set_color(cue(10000, 10000), 110, 120, 130);
+    tl_state_t s = E(12000);
+    assert(col(&s, 110, 120, 130) && !s.gliding);
+}
+
+static void test_loop_is_a_circle(void)
+{
+    reset();
+    D.loop_ms = 60000;
+    set_color(cue(30000, 0), 0, 255, 0);
+    tl_state_t s = E(10000);
+    assert(col(&s, 0, 255, 0));
+}
+
+static void test_loop_field_nobody_names_is_left_alone(void)
+{
+    reset();
+    D.loop_ms = 60000;
+    set_color(cue(30000, 0), 0, 255, 0);
+    assert(!E(10000).has_brightness);
+}
+
+static void test_scene_fade_glides_the_wrap(void)
+{
+    reset();
+    D.loop_ms = 60000;
+    set_color(&D.start, 255, 0, 0);
+    D.start.fade_ms = 10000;
+    set_color(cue(30000, 0), 0, 0, 255);
+    tl_state_t a = E(5000), b = E(10000);
+    assert(a.color[0] >= 127 && a.color[0] <= 128);
+    assert(a.color[2] >= 127 && a.color[2] <= 128 && a.gliding);
+    assert(col(&b, 255, 0, 0));
+}
+
+static void test_same_effect_keeps_running_and_tunes_glide(void)
+{
+    reset();
+    set_script(&D.start, "a");
+    set_param(&D.start, "speed", 1);
+    tl_look_t *c = cue(10000, 10000);
+    set_script(c, "a");
+    set_param(c, "speed", 3);
+    tl_state_t s = E(15000);
+    assert(s.content == TL_SCRIPT && strcmp(s.script, "a") == 0);
+    assert(s.content_cue == -1 && s.content_since_ms == 15000);
+    assert(s.n_params == 1 && s.params[0].value == 2.0f && s.params[0].target == 3.0f);
+    assert(s.gliding);
+}
+
+static void test_new_effect_cuts_its_tunes_and_restarts_its_clock(void)
+{
+    reset();
+    set_script(&D.start, "a");
+    set_param(&D.start, "speed", 1);
+    tl_look_t *c = cue(10000, 10000);
+    set_script(c, "b");
+    set_param(c, "speed", 3);
+    tl_state_t s = E(12000);
+    assert(strcmp(s.script, "b") == 0 && s.content_cue == 0 && s.content_since_ms == 2000);
+    assert(s.params[0].value == 3.0f && !s.gliding);
+}
+
+static void test_tune_kept_until_a_cue_names_it_again(void)
+{
+    reset();
+    set_script(&D.start, "a");
+    set_param(&D.start, "speed", 1);
+    set_param(&D.start, "size", 5);
+    tl_look_t *c = cue(10000, 0);
+    set_script(c, "a");
+    set_param(c, "speed", 4);
+    tl_state_t s = E(20000);
+    assert(s.n_params == 2);
+    for (int i = 0; i < s.n_params; i++) {
+        if (strcmp(s.params[i].name, "speed") == 0) assert(s.params[i].value == 4.0f);
+        else assert(strcmp(s.params[i].name, "size") == 0 && s.params[i].value == 5.0f);
+    }
+}
+
+static void test_loop_restarts_the_start_effect_clock_at_the_wrap(void)
+{
+    reset();
+    D.loop_ms = 60000;
+    set_script(&D.start, "a");
+    assert(E(59000).content_since_ms == 59000);
+    assert(E(1000).content_since_ms == 1000);
+}
+
+static void test_image_and_api_content(void)
+{
+    reset();
+    tl_look_t *c = cue(1000, 0);
+    c->content = TL_IMAGE; strcpy(c->image, "heart");
+    tl_look_t *d = cue(2000, 0);
+    d->content = TL_API;
+    tl_state_t s = E(500);
+    assert(s.content == TL_KEEP);
+    s = E(1500);
+    assert(s.content == TL_IMAGE && strcmp(s.image, "heart") == 0 && s.content_cue == 0);
+    s = E(2500);
+    assert(s.content == TL_API && s.content_cue == 1 && s.content_since_ms == 500);
+}
+
+static void test_power_cuts(void)
+{
+    reset();
+    D.start.has_on = true; D.start.on = false;
+    tl_look_t *c = cue(500, 0);
+    c->has_on = true; c->on = true;
+    assert(!E(499).on && E(499).has_on);
+    assert(E(500).on);
+    assert(tl_sets_power(&D));
+    reset();
+    cue(500, 0);
+    assert(!tl_sets_power(&D));
+}
+
+static void test_is_timed(void)
+{
+    reset();
+    assert(!tl_is_timed(&D));
+    D.loop_ms = 1000;
+    assert(tl_is_timed(&D));
+    reset();
+    cue(1000, 0);
+    assert(tl_is_timed(&D));
+}
+
+static void test_length(void)
+{
+    reset();
+    cue(10000, 5000);
+    assert(tl_length_ms(&D) == 15000);
+    D.loop_ms = 60000;
+    assert(tl_length_ms(&D) == 60000);
+}
+
+#define S 1800000000000LL
+
+static void test_position_run_once(void)
+{
+    reset();
+    cue(10000, 5000);
+    tl_pos_t p = tl_position(&D, true, S + 5000, S);
+    assert(p.pos_ms == 5000 && !p.waiting && !p.ended);
+    assert(tl_position(&D, true, S - 200, S).waiting);
+    p = tl_position(&D, true, S + 15001, S);
+    assert(p.pos_ms == 15000 && !p.waiting && p.ended);
+    p = tl_position(&D, false, S + 5000, S);
+    assert(p.pos_ms == 5000 && !p.ended);
+}
+
+static void test_position_loop_with_clock_ignores_start(void)
+{
+    reset();
+    D.loop_ms = 3600000;
+    cue(1000, 0);
+    assert(tl_position(&D, true, 1797264000000LL + 61000, 12345).pos_ms == 61000);
+    assert(!tl_position(&D, true, 1797264000000LL + 61000, 12345).waiting);
+}
+
+static void test_position_loop_without_clock_counts_from_start(void)
+{
+    reset();
+    D.loop_ms = 60000;
+    cue(1000, 0);
+    assert(tl_position(&D, false, S + 125000, S).pos_ms == 5000);
+    assert(tl_position(&D, false, S - 5, S).waiting);
+}
+
+static void test_next_wake(void)
+{
+    reset();
+    set_bright(&D.start, 0);
+    set_bright(cue(10000, 10000), 200);
+    assert(tl_next_wake_ms(&D, 2000) == 8000);
+    assert(tl_next_wake_ms(&D, 12000) == TL_GLIDE_STEP_MS);
+    assert(tl_next_wake_ms(&D, 20000) < 0);
+    D.loop_ms = 60000;
+    assert(tl_next_wake_ms(&D, 25000) == 35000);
+    assert(tl_next_wake_ms(&D, 59000) == 1000);
+}
+
+static void test_next_wake_scene_fade_at_the_wrap(void)
+{
+    reset();
+    D.loop_ms = 60000;
+    set_color(&D.start, 255, 0, 0);
+    D.start.fade_ms = 10000;
+    set_color(cue(30000, 0), 0, 0, 255);
+    assert(tl_next_wake_ms(&D, 5000) == TL_GLIDE_STEP_MS);
+    assert(tl_next_wake_ms(&D, 10000) == 20000);
+}
+
+static void test_validate(void)
+{
+    reset();
+    set_color(cue(10000, 0), 1, 2, 3);
+    assert(tl_validate(&D) == NULL);
+
+    reset();
+    for (int i = 0; i < 16; i++) cue(1000 * (i + 1), 0);
+    assert(tl_validate(&D) == NULL);
+
+    const char *at = "cue.at must be a number above 0 and at most 86400";
+    reset(); cue(0, 0);
+    assert(strcmp(tl_validate(&D), at) == 0);
+    reset(); cue(86400001, 0);
+    assert(strcmp(tl_validate(&D), at) == 0);
+    reset(); cue(86400000, 0);
+    assert(tl_validate(&D) == NULL);
+
+    reset(); cue(2000, 0); cue(2000, 0);
+    assert(strcmp(tl_validate(&D), "cue times must rise") == 0);
+    reset(); cue(2000, 0); cue(1000, 0);
+    assert(strcmp(tl_validate(&D), "cue times must rise") == 0);
+
+    const char *fade = "fade must be a number from 0 to 3600";
+    reset(); cue(1000, 3600001);
+    assert(strcmp(tl_validate(&D), fade) == 0);
+    reset(); cue(1000, -1);
+    assert(strcmp(tl_validate(&D), fade) == 0);
+    reset(); D.start.fade_ms = 3600001; D.loop_ms = 3600000;
+    assert(strcmp(tl_validate(&D), fade) == 0);
+    reset(); cue(1000, 3600000);
+    assert(tl_validate(&D) == NULL);
+
+    const char *loop = "loop must be a number from 1 to 3600";
+    reset(); D.loop_ms = 999;
+    assert(strcmp(tl_validate(&D), loop) == 0);
+    reset(); D.loop_ms = 3600001;
+    assert(strcmp(tl_validate(&D), loop) == 0);
+    reset(); D.loop_ms = 1000;
+    assert(tl_validate(&D) == NULL);
+
+    const char *inside = "a cue must start before the loop ends and finish fading by then";
+    reset(); D.loop_ms = 60000; cue(60000, 0);
+    assert(strcmp(tl_validate(&D), inside) == 0);
+    reset(); D.loop_ms = 60000; cue(50000, 10001);
+    assert(strcmp(tl_validate(&D), inside) == 0);
+    reset(); D.loop_ms = 60000; cue(50000, 10000);
+    assert(tl_validate(&D) == NULL);
+
+    const char *sf = "fade on the scene needs loop and must end before the first cue";
+    reset(); D.start.fade_ms = 1000; cue(5000, 0);
+    assert(strcmp(tl_validate(&D), sf) == 0);
+    reset(); D.start.fade_ms = 5001; D.loop_ms = 60000; cue(5000, 0);
+    assert(strcmp(tl_validate(&D), sf) == 0);
+    reset(); D.start.fade_ms = 5000; D.loop_ms = 60000; cue(5000, 0);
+    assert(tl_validate(&D) == NULL);
+
+    const char *pr = "a cue with params needs its script";
+    reset();
+    set_param(cue(1000, 0), "speed", 1);
+    assert(strcmp(tl_validate(&D), pr) == 0);
+    reset();
+    tl_look_t *c = cue(1000, 0);
+    set_script(c, "a"); set_param(c, "speed", 1);
+    assert(tl_validate(&D) == NULL);
+    reset();
+    set_param(&D.start, "speed", 1);
+    assert(tl_validate(&D) == NULL);
+}
+
+static int n_tests;
+#define T(f) do { f(); n_tests++; } while (0)
+
+int main(void)
+{
+    T(test_cut_at_cue_time);
+    T(test_glide_is_linear);
+    T(test_later_cue_cuts_a_glide_short);
+    T(test_glide_rounds_to_nearest);
+    T(test_run_once_field_not_named_yet_is_left_alone);
+    T(test_run_once_glide_without_base_cuts);
+    T(test_loop_is_a_circle);
+    T(test_loop_field_nobody_names_is_left_alone);
+    T(test_scene_fade_glides_the_wrap);
+    T(test_same_effect_keeps_running_and_tunes_glide);
+    T(test_new_effect_cuts_its_tunes_and_restarts_its_clock);
+    T(test_tune_kept_until_a_cue_names_it_again);
+    T(test_loop_restarts_the_start_effect_clock_at_the_wrap);
+    T(test_image_and_api_content);
+    T(test_power_cuts);
+    T(test_is_timed);
+    T(test_length);
+    T(test_position_run_once);
+    T(test_position_loop_with_clock_ignores_start);
+    T(test_position_loop_without_clock_counts_from_start);
+    T(test_next_wake);
+    T(test_next_wake_scene_fade_at_the_wrap);
+    T(test_validate);
+    printf("test_timeline: %d tests ok\n", n_tests);
+    return 0;
+}
