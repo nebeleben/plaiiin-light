@@ -47,6 +47,11 @@ int main(void)
     assert(apply(&on, host, -1, NULL) == TIME_SET_OK);            /* {} is a no-op */
     assert(!on && strcmp(host, "pool.ntp.org") == 0);
 
+    /* a bad host with enabled=false changes neither the flag nor the host */
+    on = true; strcpy(host, "192.168.1.1");
+    assert(apply(&on, host, 0, "bad host") == TIME_SET_BAD_HOST);
+    assert(on && strcmp(host, "192.168.1.1") == 0);
+
     assert(time_set_message(TIME_SET_OK) == NULL);
     assert(strcmp(time_set_message(TIME_SET_BAD_HOST),
         "server must be a host name or IPv4 address, at most 63 characters") == 0);

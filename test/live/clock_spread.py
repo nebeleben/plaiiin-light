@@ -5,7 +5,11 @@ Each round asks every lamp five times on one keep-alive connection and keeps
 the answer with the shortest round trip; the lamp's clock is compared with
 this computer's clock at the middle of that round trip. The computer's own
 error cancels out of the spread (max offset minus min offset), so only the
-lamps' disagreement and the network jitter remain.
+lamps' disagreement and the network jitter remain. The summary also lists, per
+lamp, its worst offset against this computer over the run.
+
+Start the lamps at different times: lamps that sync in the same second share
+their error and look closer together than they really are.
 
     python3 clock_spread.py [--minutes 60] [--every 30] [--token HOST=TOKEN ...] HOST HOST [HOST ...]
 
@@ -40,6 +44,14 @@ def spread(offsets):
     return max(values) - min(values)
 
 
+def worst_offset(offsets):
+    """The signed offset with the largest magnitude, or None for no offsets."""
+    values = list(offsets)
+    if not values:
+        return None
+    return max(values, key=abs)
+
+
 class NotSynced(Exception):
     pass
 
@@ -65,7 +77,10 @@ def probe(session, host, token):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="Measure the clock spread between lamps.")
+    ap = argparse.ArgumentParser(
+        description="Measure the clock spread between lamps. Start the lamps at "
+                    "different times: lamps that sync in the same second share "
+                    "their error and look closer together than they are.")
     ap.add_argument("hosts", nargs="+", metavar="HOST")
     ap.add_argument("--minutes", type=float, default=60)
     ap.add_argument("--every", type=float, default=30, help="seconds between rounds")
@@ -84,6 +99,7 @@ def main(argv=None):
     sessions = {h: requests.Session() for h in args.hosts}
     rounds = max(1, int(args.minutes * 60 / args.every) + 1)
     worst = None
+    history = {h: [] for h in args.hosts}
     failed = 0
     coarse = False
 
@@ -101,6 +117,7 @@ def main(argv=None):
                 errors.append("%s: %s" % (h, e))
                 continue
             offsets[h] = off
+            history[h].append(off)
             parts.append("%s %+.1f ms (rtt %.1f ms)" % (h, off, rtt * 1000))
             if rtt > COARSE_RTT_S:
                 coarse = True
@@ -120,6 +137,9 @@ def main(argv=None):
         out("largest spread: n/a (no complete round)")
     else:
         out("largest spread: %.1f ms (limit %.0f ms)" % (worst, LIMIT_MS))
+    for h in args.hosts:
+        w = worst_offset(history[h])
+        out("%s: worst offset %s" % (h, "n/a" if w is None else "%+.1f ms" % w))
     if coarse:
         out("WARNING: a kept round trip exceeded %.0f ms - measurement too coarse" % (COARSE_RTT_S * 1000))
     ok = worst is not None and worst <= LIMIT_MS and failed * 4 <= rounds

@@ -45,12 +45,12 @@ endpoint's permission decides (see [AI keys](#ai-keys)).
   `/api/stop`, `GET /api/js`, `GET /api/js/<n>`, `/api/js/<n>/params`,
   `GET /api/grid`, `GET /api/orientation`, `GET /api/storage`,
   `GET /api/form-prompt`, `GET /api/bt`, `GET /api/buttons`, `GET /api/limits`, `GET /api/fade`,
-  `GET /api/ap_js`, WS `/ws`, `GET /api/whoami`.
+  `GET /api/ap_js`, `GET /api/ntp`, WS `/ws`, `GET /api/whoami`.
 - **creator**: `PUT|DELETE /api/js/<n>`, `/api/js/validate`,
   `/api/js/compile`, `/api/bench`, `PUT|DELETE /api/form-prompt`,
   `POST /api/fade`, `POST /api/ap_js`, `POST /api/wormhole/creative`.
 - **admin**: `POST /api/name` (also an AI key with `rename`), `POST /api/limits`, `POST /api/grid`, `POST /api/orientation`,
-  `POST /api/bt`, `PUT /api/buttons`, `POST /api/wormhole`, `/api/mqtt`, `POST /api/ota`,
+  `POST /api/bt`, `PUT /api/buttons`, `POST /api/wormhole`, `/api/mqtt`, `POST /api/ntp`, `POST /api/ota`,
   `POST /api/reset`, `/api/ai/key`, `POST|DELETE /api/pair`, `/api/keys*`,
   `POST /config`, `POST /network`.
 

@@ -120,12 +120,16 @@ def test_user_key_reads_but_cannot_change(lamp, restore, user_key):
 
 def test_unreachable_server_leaves_the_lamp_responsive(lamp, restore):
     _post(lamp, {"enabled": True, "server": "nonexistent.invalid"})
-    for _ in range(5):
+    # The first NTP request and DNS lookup start after a random delay of up
+    # to 5 s, so keep probing for 8 s to cover them.
+    deadline = time.monotonic() + 8
+    while time.monotonic() < deadline:
         t0 = time.monotonic()
         r = lamp.get("/api/state")
         elapsed = time.monotonic() - t0
         assert r.status_code == 200, r.text
         assert elapsed < 2, f"/api/state took {elapsed:.2f} s"
+        time.sleep(0.2)
     doc = _get(lamp)
     assert doc["synced"] is False
     assert doc["now"] is None
