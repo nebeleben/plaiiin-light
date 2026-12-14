@@ -8,6 +8,7 @@
 
 #include "cJSON.h"
 #include "esp_log.h"
+#include "scene_run.h"
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -222,6 +223,7 @@ static esp_err_t images_show_handler(httpd_req_t *req)
         free(buf);
         return send_err_json(req, 400, "geometry mismatch");
     }
+    scene_run_user_change(SCENE_RUN_LOOK);   // showing an image ends a running timed scene
     esp_err_t err = frame_store_save(w, h, buf, len);
     free(buf);
     if (err != ESP_OK) return send_err_json(req, 500, "frame write failed");

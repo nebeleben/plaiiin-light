@@ -126,6 +126,7 @@ def emit_params_h(out_dir: Path, eff: dict):
         "",
         f"int {name}_get_params_json(char *out, size_t max_len);",
         f"int {name}_apply_params_json(const char *json, size_t len);",
+        f"int {name}_apply_params_live(const char *json, size_t len);",
         f"void {name}_params_load_nvs(void);",
         f"void {name}_params_save_nvs(void);",
         "",
@@ -195,9 +196,10 @@ def emit_params_c(out_dir: Path, eff: dict):
         "",
     ]
 
-    # apply_params_json — tiny per-name strstr parser
+    # apply_params_live — tiny per-name strstr parser, applies without saving
+    # (a timed scene's tunes, the NVS restore); apply_params_json saves too.
     lines += [
-        f"int {name}_apply_params_json(const char *json, size_t len)",
+        f"int {name}_apply_params_live(const char *json, size_t len)",
         "{",
         "    (void)len;",
         "    if (!json) return 0;",
@@ -222,6 +224,12 @@ def emit_params_c(out_dir: Path, eff: dict):
             "    }",
         ]
     lines += [
+        "    return applied;",
+        "}",
+        "",
+        f"int {name}_apply_params_json(const char *json, size_t len)",
+        "{",
+        f"    int applied = {name}_apply_params_live(json, len);",
         f'    if (applied) {{ {name}_params_save_nvs(); }}',
         "    return applied;",
         "}",
@@ -248,7 +256,7 @@ def emit_params_c(out_dir: Path, eff: dict):
         "    char buf[512];",
         f'    config_get_str_or("{nvs_key}", buf, sizeof(buf), "");',
         "    if (buf[0]) {",
-        f"        (void){name}_apply_params_json(buf, strlen(buf));",
+        f"        (void){name}_apply_params_live(buf, strlen(buf));",
         f'        ESP_LOGI(TAG, "params restored from NVS");',
         "    }",
         "}",
@@ -289,6 +297,7 @@ def emit_registry(out_dir: Path, effects: list, form: str):
             f"    .render_frame = {name}_render_frame,",
             f"    .get_params_json = {name}_get_params_json,",
             f"    .apply_params_json = {name}_apply_params_json,",
+            f"    .apply_params_live = {name}_apply_params_live,",
             f"    .deinit = {name}_deinit,",
             "};",
             "",

@@ -32,3 +32,7 @@ bool scene_api_current(char *out, size_t cap);
  *  scene even when the mode doesn't change (Scene -> JS on a lamp already in
  *  js). The end is announced to the swarm, whose peers end theirs. */
 void scene_api_end(void);
+
+/** Makes `name` the current scene with the look the lamp shows now (NULL: no
+ *  current scene). Used by the timed-scene player when a run ends. */
+void scene_api_set_current(const char *name);

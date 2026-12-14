@@ -51,6 +51,10 @@ void led_control_set_last_color(uint8_t r, uint8_t g, uint8_t b);
  *  the value allowed by max_current_mA given the current buffer. */
 void led_control_set_brightness(uint8_t brightness);
 uint8_t led_control_get_brightness(void);
+/** The two halves of set_brightness: apply without saving (a timed scene's
+ *  glide) and save without applying (its lasting state). */
+void led_control_set_brightness_live(uint8_t brightness);
+void led_control_save_brightness(uint8_t brightness);
 
 /** Transient brightness override — caps the final brightness without touching
  *  the persisted s_brightness in NVS. Used by AP-mode onboarding to enforce

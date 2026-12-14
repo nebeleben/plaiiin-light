@@ -11,6 +11,7 @@
 #include "plbc.h"
 #include <stdlib.h>
 #include "js_api.h"
+#include "scene_run.h"
 #include "mdns_service.h"
 #include "bt_service.h"
 #include "buttons.h"
@@ -400,6 +401,7 @@ void app_main(void)
         ESP_LOGW(TAG, "JS storage init failed — /api/js endpoints disabled");
     }
     js_player_init();
+    scene_run_init();   // the timed-scene player: idle until a timed scene is activated
 
     // Phase 29 — load the wormhole render mode + per-ring config. Applies the
     // boot fallback (mirror -> strip when the geometry gate fails). A cheap

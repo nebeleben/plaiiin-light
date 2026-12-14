@@ -57,6 +57,15 @@ static char s_last_err[160] = {0};
 /* Active program — loaded from .bc by player_task. Owned by the task. */
 static plbc_program_t *s_active_prog = NULL;
 
+/* Timed scenes: a clocked start (effect time and seed given), a pending
+ * re-base of the running effect's clock, and tunes to apply once the program
+ * is loaded. Guarded by s_lock. */
+static bool     s_start_clocked = false;
+static uint32_t s_start_elapsed = 0, s_start_seed = 0;
+static bool     s_clock_pending = false;
+static uint32_t s_clock_elapsed = 0, s_clock_seed = 0;
+static char    *s_pending_params = NULL;
+
 /* Latest base color, fed into per-pixel shader as base.r/g/b. */
 static uint8_t s_base_r = 128, s_base_g = 128, s_base_b = 128;
 
@@ -242,7 +251,16 @@ static void player_task(void *arg)
      * 24-bit (exact in float32) while elapsed-time tracking uses the
      * full 32-bit range. */
     rt.play_start_full_ms = esp_log_timestamp();
+    if (s_start_clocked) {   /* a timed scene gives the effect's clock and seed */
+        rt.play_start_ms = s_start_seed & 0xFFFFFFu;
+        rt.play_start_full_ms -= s_start_elapsed;
+    }
     rt.now_ms = 0;
+    if (s_pending_params) {
+        plbc_apply_params_json(prog, s_pending_params, strlen(s_pending_params));
+        free(s_pending_params);
+        s_pending_params = NULL;
+    }
     xSemaphoreGive(s_lock);
 
     int fps = s_fps;
@@ -254,6 +272,13 @@ static void player_task(void *arg)
     const int TRAP_LIMIT = 3;
 
     while (s_running) {
+        xSemaphoreTake(s_lock, portMAX_DELAY);
+        if (s_clock_pending) {
+            s_clock_pending = false;
+            rt.play_start_ms = s_clock_seed & 0xFFFFFFu;
+            rt.play_start_full_ms = esp_log_timestamp() - s_clock_elapsed;
+        }
+        xSemaphoreGive(s_lock);
         rt.frame_idx = frame_idx;
         /* Snapshot wall-clock-elapsed-ms once per frame — all pixels see
          * the same `time` value, animations are smooth even if fps shifts. */
@@ -350,21 +375,20 @@ esp_err_t js_player_validate(const char *source, const char **err_out)
     return ESP_OK;
 }
 
-esp_err_t js_player_start(const char *source, int fps)
+static esp_err_t start_task(int fps, bool clocked, uint32_t elapsed_ms, uint32_t seed,
+                            const char *params_json)
 {
-    /* The `source` arg is the script *name* in the PLBC era — we already
-     * have the bytecode in storage. Phase 22's start(source, fps) interface
-     * stays so callers in js_api.c don't change shape, but we ignore the
-     * raw source body and look up s_current_name's .bc instead. The caller
-     * (js_api_play) is expected to set_current_name before invoking start. */
-    (void) source;
     js_player_stop();
-
-    if (!led_control_is_on()) led_control_enable();
 
     xSemaphoreTake(s_lock, portMAX_DELAY);
     s_fps = fps > 0 ? fps : JS_DEFAULT_FPS;
     fps_reset();
+    s_start_clocked = clocked;
+    s_start_elapsed = elapsed_ms;
+    s_start_seed = seed;
+    s_clock_pending = false;
+    free(s_pending_params);
+    s_pending_params = params_json ? strdup(params_json) : NULL;
     s_running = true;
     xSemaphoreGive(s_lock);
 
@@ -374,6 +398,59 @@ esp_err_t js_player_start(const char *source, int fps)
         return ESP_ERR_NO_MEM;
     }
     return ESP_OK;
+}
+
+esp_err_t js_player_start(const char *source, int fps)
+{
+    /* The `source` arg is the script *name* in the PLBC era — we already
+     * have the bytecode in storage. Phase 22's start(source, fps) interface
+     * stays so callers in js_api.c don't change shape, but we ignore the
+     * raw source body and look up s_current_name's .bc instead. The caller
+     * (js_api_play) is expected to set_current_name before invoking start. */
+    (void) source;
+    js_player_stop();
+    if (!led_control_is_on()) led_control_enable();
+    return start_task(fps, false, 0, 0, NULL);
+}
+
+esp_err_t js_player_start_at(int fps, uint32_t elapsed_ms, uint32_t seed, const char *params_json)
+{
+    return start_task(fps, true, elapsed_ms, seed, params_json);
+}
+
+void js_player_set_clock(uint32_t elapsed_ms, uint32_t seed)
+{
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    s_clock_elapsed = elapsed_ms;
+    s_clock_seed = seed;
+    s_clock_pending = true;
+    xSemaphoreGive(s_lock);
+}
+
+void js_player_apply_params_live(const char *json)
+{
+    if (!json) return;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    if (s_active_prog) {
+        plbc_apply_params_json(s_active_prog, json, strlen(json));
+    } else if (s_running) {   /* still loading: applied right after the load */
+        free(s_pending_params);
+        s_pending_params = strdup(json);
+    }
+    xSemaphoreGive(s_lock);
+}
+
+bool js_player_param_is_switch(const char *name)
+{
+    bool sw = false;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    if (s_active_prog) {
+        for (int i = 0; i < s_active_prog->n_params; i++)
+            if (strcmp(s_active_prog->params[i].name, name) == 0)
+                sw = s_active_prog->params[i].type == PLBC_PARAM_SWITCH;
+    }
+    xSemaphoreGive(s_lock);
+    return sw;
 }
 
 void js_player_stop(void)

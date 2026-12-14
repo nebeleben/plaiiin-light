@@ -2,6 +2,7 @@
 #include "led_control.h"
 
 #include "esp_log.h"
+#include "scene_run.h"   // write counter for GET /api/debug/writes
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -15,6 +16,7 @@ esp_err_t frame_store_save(int w, int h, const uint8_t *rgb, size_t len)
     if (w <= 0 || h <= 0 || !rgb || len != (size_t)(w * h * 3)) {
         return ESP_ERR_INVALID_ARG;
     }
+    SCENE_RUN_COUNT_FILE_WRITE();
     FILE *f = fopen(FRAME_PATH, "wb");
     if (!f) return ESP_FAIL;
     uint8_t hdr[8] = {MAGIC[0], MAGIC[1], MAGIC[2], MAGIC[3],

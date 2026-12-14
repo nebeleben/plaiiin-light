@@ -638,7 +638,7 @@ httpd_handle_t http_server_start(void)
     // sites) once this cap is hit, so any future module adding routes
     // must re-total the whole registration call graph, not just its own
     // new handlers.
-    config.max_uri_handlers = 109;   // +2: GET/POST /api/ntp, +1: GET /ntp page
+    config.max_uri_handlers = 110;   // +2: GET/POST /api/ntp, +1: GET /ntp page, +1: GET /api/debug/writes
     config.uri_match_fn = httpd_uri_match_wildcard;
     // JS validation runs mjs_exec on the request thread — needs more stack than default 4 KB.
     config.stack_size = 16 * 1024;

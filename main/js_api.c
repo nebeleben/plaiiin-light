@@ -8,6 +8,7 @@
 #include "pairing.h"
 #include "wormhole.h"
 #include "swarm.h"          // PlanV3 V2.5 Task 2 — swarm_notify_state() on play success
+#include "scene_run.h"      // a manual change ends a running timed scene
 #include "cJSON.h"
 #include <stdbool.h>
 
@@ -281,13 +282,15 @@ int js_api_params_json(const char *name, char *buf, size_t cap)
     return n;
 }
 
-esp_err_t js_api_apply_params(const char *name, const char *body, size_t len)
+// Saves a params patch to the effect (its .bc, or NVS for a hardcoded one);
+// `live` also pushes it into the running effect and announces it to the swarm.
+static esp_err_t apply_params(const char *name, const char *body, size_t len, bool live)
 {
     if (!name || !name[0]) return ESP_ERR_NOT_FOUND;
     const hardcoded_effect_t *hc_eff = hardcoded_effect_find(name);
     if (hc_eff) {
         hc_eff->apply_params_json(body, len);
-        swarm_notify_params(name);   // tunes follow in the swarm
+        if (live) swarm_notify_params(name);   // tunes follow in the swarm
         return ESP_OK;
     }
     void *bc = NULL; size_t bc_len = 0;
@@ -308,14 +311,26 @@ esp_err_t js_api_apply_params(const char *name, const char *body, size_t len)
     int n_bc = plbc_serialize(prog, out_bc, MAX_BC_BYTES);
     if (n_bc > 0) js_storage_write_bc(name, out_bc, (size_t)n_bc);
     free(out_bc);
+    free(prog);
+    if (!live) return ESP_OK;
     /* Push live values into the running player if it's playing this script. */
     const char *playing = js_player_current_name();
     if (playing && strcmp(playing, name) == 0) {
         js_player_apply_params_json(body, len);
     }
-    free(prog);
     swarm_notify_params(name);   // tunes follow in the swarm
     return ESP_OK;
+}
+
+esp_err_t js_api_apply_params(const char *name, const char *body, size_t len)
+{
+    scene_run_user_change(SCENE_RUN_LOOK);
+    return apply_params(name, body, len, true);
+}
+
+esp_err_t js_api_save_params(const char *name, const char *json)
+{
+    return apply_params(name, json, strlen(json), false);
 }
 
 // GET /api/js/<name>/params     -> {"items":[{"name":..,"min":..,...}]}
@@ -475,6 +490,7 @@ static esp_err_t write_handler(httpd_req_t *req)
      * If the live runtime is playing this effect, it picks up the new
      * values on its next render_frame because they live in a writable
      * global the effect reads each frame. */
+    if (is_params) scene_run_user_change(SCENE_RUN_LOOK);
     const hardcoded_effect_t *hc_eff = hardcoded_effect_find(name);
     if (hc_eff) {
         if (is_params) {
@@ -638,6 +654,7 @@ esp_err_t js_api_play(const char *name, int fps)
 
 esp_err_t js_api_play_ex(const char *name, int fps, bool autoswitch)
 {
+    scene_run_user_change(SCENE_RUN_LOOK);
     if (!name || !name[0]) return ESP_ERR_INVALID_ARG;
     if (fps <= 0) fps = JS_DEFAULT_FPS;
 
@@ -854,9 +871,53 @@ esp_err_t js_api_play_prev(char *out_name, size_t out_len)
 
 void js_api_stop(void)
 {
+    scene_run_user_change(SCENE_RUN_LOOK);
+    js_api_halt();
+}
+
+void js_api_halt(void)
+{
     js_player_stop();
     js_player_set_current_name(NULL);
     hardcoded_runtime_stop();
+}
+
+esp_err_t js_api_start_at(const char *name, uint32_t elapsed_ms, uint32_t seed, const char *params_json)
+{
+    const hardcoded_effect_t *hc = hardcoded_effect_find(name);
+    if (hc) {
+        js_player_stop();
+        js_player_set_current_name(NULL);
+        return hardcoded_runtime_start_at(hc, JS_DEFAULT_FPS, elapsed_ms, params_json);
+    }
+    if (!js_storage_bc_exists(name)) return ESP_ERR_NOT_FOUND;
+    hardcoded_runtime_stop();
+    js_player_set_current_name(name);
+    return js_player_start_at(JS_DEFAULT_FPS, elapsed_ms, seed, params_json);
+}
+
+void js_api_set_clock(uint32_t elapsed_ms, uint32_t seed)
+{
+    if (hardcoded_runtime_is_running()) hardcoded_runtime_set_clock(elapsed_ms);
+    else js_player_set_clock(elapsed_ms, seed);
+}
+
+void js_api_params_live(const char *name, const char *json)
+{
+    const hardcoded_effect_t *hc = hardcoded_effect_find(name);
+    if (hc) {
+        if (hc->apply_params_live) hc->apply_params_live(json, strlen(json));
+        return;
+    }
+    const char *playing = js_player_current_name();
+    if (playing && strcmp(playing, name) == 0) js_player_apply_params_live(json);
+}
+
+bool js_api_param_is_switch(const char *name, const char *param)
+{
+    if (hardcoded_effect_find(name)) return false;   // hardcoded tunes are all ranges
+    const char *playing = js_player_current_name();
+    return playing && strcmp(playing, name) == 0 && js_player_param_is_switch(param);
 }
 
 /* Phase 35 — unified playback accessors. Hardcoded runtime wins when live

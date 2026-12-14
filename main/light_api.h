@@ -37,3 +37,10 @@ void light_api_get_persistent_mode(char *out, size_t out_len);
 // auto-resumes the persisted mode on disconnect, with no client cooperation.
 void light_api_enter_stream(void);
 void light_api_exit_stream(void);
+
+// Timed scenes (scene_run.c): the mode a running timeline put up, kept in RAM
+// and reported as the lamp's mode until the run ends (NULL hands it back to
+// NVS); and the lasting colour and power, saved at once without announcing.
+void light_api_set_live_mode(const char *mode);
+void light_api_persist_color(uint8_t r, uint8_t g, uint8_t b);
+void light_api_persist_power(bool on);

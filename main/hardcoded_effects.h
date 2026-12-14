@@ -67,6 +67,9 @@ struct hardcoded_effect_s {
      * Returns number of params successfully updated. */
     int (*apply_params_json)(const char *json, size_t len);
 
+    /* Same, without saving to NVS (a timed scene's tunes). */
+    int (*apply_params_live)(const char *json, size_t len);
+
     /* Optional teardown. May be NULL. */
     void (*deinit)(void);
 };
@@ -81,6 +84,12 @@ const hardcoded_effect_t   *hardcoded_effect_find(const char *name);
 /* Runtime — mirrors the js_player API surface so js_api can dispatch
  * uniformly. */
 esp_err_t   hardcoded_runtime_start(const hardcoded_effect_t *eff, int fps);
+/* Quiet start for a timed scene: the effect's clock starts at elapsed_ms and
+ * params_json (may be NULL) is applied live once the effect has initialised. */
+esp_err_t   hardcoded_runtime_start_at(const hardcoded_effect_t *eff, int fps,
+                                       uint32_t elapsed_ms, const char *params_json);
+/* Sets the running effect's clock without restarting it. */
+void        hardcoded_runtime_set_clock(uint32_t elapsed_ms);
 void        hardcoded_runtime_stop(void);
 bool        hardcoded_runtime_is_running(void);
 const char *hardcoded_runtime_current_name(void);

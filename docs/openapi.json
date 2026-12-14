@@ -2282,6 +2282,43 @@
         }
       }
     },
+    "/api/debug/writes": {
+      "get": {
+        "operationId": "getDebugWrites",
+        "summary": "Write counters (tests)",
+        "description": "NVS writes and file writes since boot, so a test can check that a running timed scene writes nothing. Only on lamps with `timedScenes`. Role: admin.",
+        "tags": [
+          "system"
+        ],
+        "responses": {
+          "200": {
+            "description": "Counters",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "nvs": {
+                      "type": "integer"
+                    },
+                    "files": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "nvs",
+                    "files"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/api/ntp": {
       "get": {
         "operationId": "getNtp",
@@ -2803,7 +2840,35 @@
           "scene": {
             "type": "string",
             "nullable": true,
-            "description": "2.7.0: the scene last activated, while the lamp still shows it (same mode and effect / image); null otherwise. Colour, brightness and tune changes don't end it."
+            "description": "2.7.0: the scene last activated, while the lamp still shows it (same mode and effect / image); null otherwise. Colour, brightness and tune changes don't end it. A timed scene stays current for its whole run; a manual change that ends the run sets it to null."
+          },
+          "timeline": {
+            "type": "object",
+            "nullable": true,
+            "description": "Where a running (or waiting) timed scene is; null when none runs.",
+            "properties": {
+              "pos": {
+                "type": "number",
+                "description": "Position in seconds, one decimal."
+              },
+              "len": {
+                "type": "number",
+                "description": "Loop length, or the end of the last cue's fade for a scene that runs once (seconds)."
+              },
+              "loop": {
+                "type": "boolean"
+              },
+              "waiting": {
+                "type": "boolean",
+                "description": "The run waits for its start."
+              }
+            },
+            "required": [
+              "pos",
+              "len",
+              "loop",
+              "waiting"
+            ]
           }
         },
         "required": [

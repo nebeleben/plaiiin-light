@@ -50,6 +50,12 @@ static volatile bool     s_running = false;
 static const hardcoded_effect_t *s_eff = NULL;
 static int               s_fps_target = 0;
 static char              s_current_name[64] = {0};
+/* Timed scenes: where the effect's clock starts, a pending re-base of it, and
+ * tunes to apply once the effect has initialised. Guarded by s_lock. */
+static uint32_t          s_start_elapsed = 0;
+static bool              s_clock_pending = false;
+static uint32_t          s_clock_elapsed = 0;
+static char             *s_start_params = NULL;
 
 /* Rolling fps window — same shape as js_player's. */
 static uint32_t s_fps_ring[HC_FPS_WINDOW_SLOTS];
@@ -160,6 +166,16 @@ static void hc_player_task(void *arg)
             return;
         }
     }
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    char *start_params = s_start_params;
+    s_start_params = NULL;
+    uint32_t play_start_ms = esp_log_timestamp() - s_start_elapsed;
+    xSemaphoreGive(s_lock);
+    if (start_params) {
+        /* after init: init restores the saved tunes, these go on top */
+        if (s_eff->apply_params_live) s_eff->apply_params_live(start_params, strlen(start_params));
+        free(start_params);
+    }
 
     int fps = s_fps_target > 0 ? s_fps_target : s_eff->default_fps;
     if (fps <= 0) fps = 30;
@@ -167,9 +183,13 @@ static void hc_player_task(void *arg)
     if (period == 0) period = 1;
     TickType_t last_wake = xTaskGetTickCount();
 
-    uint32_t play_start_ms = esp_log_timestamp();
-
     while (s_running) {
+        xSemaphoreTake(s_lock, portMAX_DELAY);
+        if (s_clock_pending) {
+            s_clock_pending = false;
+            play_start_ms = esp_log_timestamp() - s_clock_elapsed;
+        }
+        xSemaphoreGive(s_lock);
         uint32_t now_full = esp_log_timestamp();
         uint32_t elapsed  = now_full - play_start_ms;
 
@@ -209,12 +229,25 @@ static void hc_player_task(void *arg)
 
 esp_err_t hardcoded_runtime_start(const hardcoded_effect_t *eff, int fps)
 {
+    return hardcoded_runtime_start_at(eff, fps, 0, NULL);
+}
+
+esp_err_t hardcoded_runtime_start_at(const hardcoded_effect_t *eff, int fps,
+                                     uint32_t elapsed_ms, const char *params_json)
+{
     if (!eff) return ESP_ERR_INVALID_ARG;
     if (!s_lock) {
         s_lock = xSemaphoreCreateMutex();
         if (!s_lock) return ESP_ERR_NO_MEM;
     }
     hardcoded_runtime_stop();   /* idempotent */
+
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    s_start_elapsed = elapsed_ms;
+    s_clock_pending = false;
+    free(s_start_params);
+    s_start_params = params_json ? strdup(params_json) : NULL;
+    xSemaphoreGive(s_lock);
 
     s_eff = eff;
     s_fps_target = fps > 0 ? fps : eff->default_fps;
@@ -232,6 +265,15 @@ esp_err_t hardcoded_runtime_start(const hardcoded_effect_t *eff, int fps)
         return ESP_ERR_NO_MEM;
     }
     return ESP_OK;
+}
+
+void hardcoded_runtime_set_clock(uint32_t elapsed_ms)
+{
+    if (!s_lock) return;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    s_clock_elapsed = elapsed_ms;
+    s_clock_pending = true;
+    xSemaphoreGive(s_lock);
 }
 
 void hardcoded_runtime_stop(void)

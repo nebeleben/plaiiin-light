@@ -40,6 +40,7 @@
 #include "pairing.h"
 #include "swarm.h"
 #include "timeline_json.h"
+#include "scene_run.h"
 #include "cJSON.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
@@ -363,6 +364,7 @@ static void cur_set(const char *name)
 
 bool scene_api_current(char *out, size_t cap)
 {
+    if (scene_run_name(out, cap)) return true;   // current for the whole run, whatever the cues show
     cur_load();
     if (!s_cur_name[0]) return false;
     char mode[8], content[72];
@@ -373,6 +375,11 @@ bool scene_api_current(char *out, size_t cap)
     }
     snprintf(out, cap, "%s", s_cur_name);
     return true;
+}
+
+void scene_api_set_current(const char *name)
+{
+    cur_set(name);
 }
 
 void scene_api_end(void)
@@ -391,6 +398,20 @@ bool scene_api_exists(const char *name)
     return true;
 }
 
+#ifdef CONFIG_PLAIIIN_TIMED_SCENES
+// A timed document goes to the player; -1 = not timed, apply it as a plain scene.
+static int start_timed(const char *name, const cJSON *doc, const char **why)
+{
+    if (!tl_json_has_timeline_keys(doc)) return -1;
+    tl_doc_t *tl = malloc(sizeof *tl);   // owned by the run from here
+    if (!tl) { *why = "out of memory"; return 500; }
+    if (tl_from_json(doc, tl) || !tl_is_timed(tl)) { free(tl); return -1; }
+    scene_run_opts_t opts = { .start_at_ms = 0, .has_start_at = false, .on = false, .brightness_cap = -1 };
+    scene_run_info_t info;
+    return scene_run_start(name, tl, &opts, &info, why);
+}
+#endif
+
 int scene_api_activate(const char *name, const char **why)
 {
     char *json = NULL;
@@ -398,7 +419,12 @@ int scene_api_activate(const char *name, const char **why)
     cJSON *doc = cJSON_Parse(json);
     free(json);
     if (!doc) { *why = "scene is corrupt"; return 500; }
-    int st = apply_scene(doc, why);
+    scene_run_stop();   // another scene takes over (the same one starts again)
+    int st = -1;
+#ifdef CONFIG_PLAIIIN_TIMED_SCENES
+    st = start_timed(name, doc, why);
+#endif
+    if (st < 0) st = apply_scene(doc, why);
     cJSON_Delete(doc);
     if (st) return st;
     cur_set(name);
@@ -537,6 +563,14 @@ static int keep_stored_timeline(const char *name, cJSON *doc)
     return st;
 }
 
+// Saving or deleting the scene that is playing ends its run.
+static void end_run_of(const char *name)
+{
+    char running[SCENE_MAX_NAME + 1];
+    if (scene_run_name(running, sizeof(running)) && strcmp(running, name) == 0)
+        scene_run_user_change(SCENE_RUN_LOOK);
+}
+
 // "cues": [] stores nothing; without a loop a fade means nothing either.
 static void drop_empty_timeline(cJSON *doc)
 {
@@ -584,6 +618,7 @@ static esp_err_t scene_put_handler(httpd_req_t *req)
     free(norm);
     if (err == ESP_ERR_NO_MEM) return send_err_json(req, 507, "scene limit reached");
     if (err != ESP_OK)         return send_err_json(req, 500, "write failed");
+    end_run_of(name);
     httpd_resp_set_type(req, "application/json");
     httpd_resp_sendstr(req, "{\"status\":\"ok\"}");
     return ESP_OK;
@@ -597,6 +632,7 @@ static esp_err_t scene_delete_handler(httpd_req_t *req)
     if (!split_uri(req->uri, name, sizeof(name), action, sizeof(action)) || action[0])
         return send_err_json(req, 404, "no such scene");
     if (scene_store_delete(name) != ESP_OK) return send_err_json(req, 404, "no such scene");
+    end_run_of(name);
     cur_load();
     if (strcmp(s_cur_name, name) == 0) cur_set(NULL);
     httpd_resp_set_type(req, "application/json");
@@ -620,6 +656,7 @@ static esp_err_t scene_post_handler(httpd_req_t *req)
         free(json);
         if (err == ESP_ERR_NO_MEM) { cJSON_Delete(doc); return send_err_json(req, 507, "scene limit reached"); }
         if (err != ESP_OK)         { cJSON_Delete(doc); return send_err_json(req, 500, "write failed"); }
+        end_run_of(name);
         cJSON *root = cJSON_CreateObject();
         cJSON_AddStringToObject(root, "status", "ok");
         cJSON_AddStringToObject(root, "name", name);
@@ -646,6 +683,7 @@ static esp_err_t scene_post_handler(httpd_req_t *req)
 
 esp_err_t scene_api_register(httpd_handle_t server)
 {
+    scene_run_register(server);   // GET /api/debug/writes, with the player only
     httpd_uri_t list = { .uri = "/api/scenes",   .method = HTTP_GET,    .handler = scenes_list_handler };
     httpd_uri_t get  = { .uri = "/api/scenes/*", .method = HTTP_GET,    .handler = scene_get_handler };
     httpd_uri_t put  = { .uri = "/api/scenes/*", .method = HTTP_PUT,    .handler = scene_put_handler };

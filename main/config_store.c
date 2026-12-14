@@ -2,6 +2,7 @@
 #include "nvs_flash.h"
 #include "nvs.h"
 #include "esp_log.h"
+#include "scene_run.h"   // write counter for GET /api/debug/writes
 #include <string.h>
 
 static const char *TAG = "config_store";
@@ -35,6 +36,7 @@ esp_err_t config_store_set_str(const char *key, const char *value)
     esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &handle);
     if (err != ESP_OK) return err;
 
+    SCENE_RUN_COUNT_NVS_WRITE();
     err = nvs_set_str(handle, key, value);
     if (err == ESP_OK) {
         err = nvs_commit(handle);
@@ -64,6 +66,7 @@ esp_err_t config_store_set_blob(const char *key, const void *value, size_t len)
     esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &handle);
     if (err != ESP_OK) return err;
 
+    SCENE_RUN_COUNT_NVS_WRITE();
     err = nvs_set_blob(handle, key, value, len);
     if (err == ESP_OK) {
         err = nvs_commit(handle);
@@ -89,6 +92,7 @@ esp_err_t config_store_set_i32(const char *key, int32_t value)
     esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &handle);
     if (err != ESP_OK) return err;
 
+    SCENE_RUN_COUNT_NVS_WRITE();
     err = nvs_set_i32(handle, key, value);
     if (err == ESP_OK) {
         err = nvs_commit(handle);
@@ -102,6 +106,7 @@ esp_err_t config_store_erase_keys(const char *const *keys, int count)
     nvs_handle_t handle;
     esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &handle);
     if (err != ESP_OK) return err;
+    SCENE_RUN_COUNT_NVS_WRITE();
     for (int i = 0; i < count; i++) {
         esp_err_t e = nvs_erase_key(handle, keys[i]);
         if (e != ESP_OK && e != ESP_ERR_NVS_NOT_FOUND) {

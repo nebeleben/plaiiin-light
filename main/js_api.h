@@ -3,6 +3,7 @@
 #include "esp_err.h"
 #include "esp_http_server.h"
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -53,8 +54,27 @@ esp_err_t js_api_play_ex(const char *name, int fps, bool autoswitch);
 esp_err_t js_api_play_next(char *out_name, size_t out_len);
 esp_err_t js_api_play_prev(char *out_name, size_t out_len);
 
-/** Stop playback. */
+/** Stop playback (a manual change: it ends a running timed scene). */
 void js_api_stop(void);
+
+/* Quiet paths for the timed-scene player: no NVS, no swarm, no MQTT, and an
+ * effect started here never switches an off lamp on. */
+
+/** Stop whichever runtime is live. */
+void js_api_halt(void);
+/** Start effect `name` with its clock at elapsed_ms and seed `seed`;
+ *  params_json (may be NULL) is applied once it is loaded.
+ *  ESP_ERR_NOT_FOUND when the lamp has no such effect. */
+esp_err_t js_api_start_at(const char *name, uint32_t elapsed_ms, uint32_t seed, const char *params_json);
+/** Set the running effect's clock (and seed) without restarting it. */
+void js_api_set_clock(uint32_t elapsed_ms, uint32_t seed);
+/** Apply {"name":value,...} to effect `name` while it runs, without saving. */
+void js_api_params_live(const char *name, const char *json);
+/** True when the running effect `name` declares tune `param` as a switch. */
+bool js_api_param_is_switch(const char *name, const char *param);
+/** Save a params patch to effect `name` (its .bc, or NVS) without pushing it
+ *  live or announcing it. */
+esp_err_t js_api_save_params(const char *name, const char *json);
 
 /* Phase 35 — runtime-agnostic playback accessors. Callers that just want
  * "what's playing right now and how fast" should use these instead of the

@@ -2,6 +2,7 @@
 #include "led_control.h"
 
 #include "esp_log.h"
+#include "scene_run.h"   // write counter for GET /api/debug/writes
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -51,6 +52,7 @@ static esp_err_t write_label(int slot, const char *label)
     char path[32];
     label_path(slot, path, sizeof(path));
     if (!label || !*label) { remove(path); return ESP_OK; }
+    SCENE_RUN_COUNT_FILE_WRITE();
     FILE *f = fopen(path, "wb");
     if (!f) return ESP_FAIL;
     size_t len = strlen(label);
@@ -120,6 +122,7 @@ esp_err_t image_store_save_current(const char *label, char *out_name, size_t out
 
     char path[32];
     slot_path(slot, path, sizeof(path));
+    SCENE_RUN_COUNT_FILE_WRITE();
     FILE *dst = fopen(path, "wb");
     if (!dst) { fclose(src); return ESP_FAIL; }
     bool ok = fwrite(hdr, 1, sizeof(hdr), dst) == sizeof(hdr);

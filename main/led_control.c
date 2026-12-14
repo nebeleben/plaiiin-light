@@ -763,14 +763,24 @@ void led_control_set_last_color(uint8_t r, uint8_t g, uint8_t b)
     s_last_color.b = b;
 }
 
-void led_control_set_brightness(uint8_t brightness)
+void led_control_set_brightness_live(uint8_t brightness)
 {
     s_brightness = brightness;
-    config_store_set_i32(NVS_KEY_BRIGHTNESS, (int32_t)brightness);
-    ESP_LOGI(TAG, "Brightness set to %d (cap %d)", brightness, s_max_brightness);
     if (s_power_on && backend_ready()) {
         apply_frame_buffer();
     }
+}
+
+void led_control_save_brightness(uint8_t brightness)
+{
+    config_store_set_i32(NVS_KEY_BRIGHTNESS, (int32_t)brightness);
+}
+
+void led_control_set_brightness(uint8_t brightness)
+{
+    led_control_save_brightness(brightness);
+    ESP_LOGI(TAG, "Brightness set to %d (cap %d)", brightness, s_max_brightness);
+    led_control_set_brightness_live(brightness);
 }
 
 uint8_t led_control_get_brightness(void)

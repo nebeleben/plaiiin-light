@@ -2,12 +2,17 @@
 
 Pins what the lamp stores, which documents it refuses (exact messages), that a
 save without cue keys keeps the stored timeline, and that 4 KB documents save,
-list and are refused one byte over. Nothing here plays a scene.
+list and are refused one byte over. The second half plays timed scenes and
+watches `timeline` in GET /api/state.
 
 Every test stores under a `tl-...` name; the fixture deletes them again, also
-when a test fails.
+when a test fails (deleting the running scene ends its run). The playing tests
+put the lamp's power, colour, brightness, effect and the first effect's tunes
+back at the end.
 """
 import json
+import os
+import time
 
 import pytest
 import requests
@@ -246,3 +251,245 @@ def test_api_reports_timed_scenes(lamp):
     r = lamp.get("/api")
     assert r.status_code == 200
     assert isinstance(r.json()["timedScenes"], bool)
+
+
+# ---------- playing --------------------------------------------------------
+
+
+def _state(lamp):
+    r = lamp.get("/api/state")
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def _activate(lamp, name):
+    r = lamp.post(f"/api/scenes/{name}/activate")
+    assert r.status_code == 200, r.text
+
+
+def _tunes(lamp, effect):
+    r = lamp.get(f"/api/js/{effect}/params")
+    assert r.status_code == 200, r.text
+    return r.json()["items"]
+
+
+@pytest.fixture(scope="module")
+def restore(lamp, effects):
+    """Puts back what the playing tests change: tunes, colour, brightness,
+    effect or mode, power."""
+    s = _state(lamp)
+    current = lamp.get("/api/play/current").json().get("current")
+    tunes = {t["name"]: t["value"] for t in _tunes(lamp, effects[0])}
+    yield
+    lamp.put(f"/api/js/{effects[0]}/params", json=tunes)
+    lamp.post("/api/color", json={"color": s["color"]})
+    lamp.post("/api/brightness", json={"brightness": s["brightness"]})
+    if s["mode"] == "js" and current:
+        lamp.post("/api/play", json={"file": current})
+    elif s["mode"] in ("api", "js", "frame"):
+        lamp.post("/api/mode", json={"mode": s["mode"]})
+    lamp.post("/api/power", json={"on": s["on"]})
+
+
+@pytest.fixture
+def on(lamp, restore):
+    assert lamp.post("/api/power", json={"on": True}).status_code == 200
+
+
+def _watch(lamp, seconds, every=0.15):
+    """States polled for `seconds`."""
+    out, end = [], time.time() + seconds
+    while time.time() < end:
+        out.append(_state(lamp))
+        time.sleep(every)
+    return out
+
+
+def test_run_once_moves_and_ends(lamp, scenes, effects, on):
+    a, _ = effects
+    doc = {"script": a, "brightness": 20, "cues": [{"at": 1, "fade": 2, "brightness": 220}]}
+    assert scenes.put("tl-once", doc).status_code == 200
+    _activate(lamp, "tl-once")
+    seen = []
+    end = time.time() + 6
+    while time.time() < end:
+        s = _state(lamp)
+        if s["timeline"] is None:
+            break
+        assert s["scene"] == "tl-once"
+        assert s["timeline"]["len"] == 3 and s["timeline"]["loop"] is False
+        seen.append((s["timeline"]["pos"], s["brightness"]))
+        time.sleep(0.1)
+    positions = [p for p, _ in seen]
+    assert len(positions) > 5 and positions == sorted(positions) and positions[-1] > positions[0], seen
+    assert any(40 < b < 200 for _, b in seen), f"no value in between: {seen}"
+    s = _state(lamp)
+    assert s["timeline"] is None, s
+    assert s["scene"] == "tl-once"
+    assert s["brightness"] == 220
+
+
+def test_loop_reports_position_by_clock(lamp, scenes, effects):
+    if not os.environ.get("NTP_SERVER"):
+        pytest.skip("NTP_SERVER not set")
+    if not lamp.get("/api/ntp").json().get("synced"):
+        pytest.skip("the lamp has no time")
+    a, _ = effects
+    assert scenes.put("tl-clock", {"script": a, "loop": 10, "cues": [{"at": 5, "brightness": 100}]}).status_code == 200
+    _activate(lamp, "tl-clock")
+    for _ in range(3):
+        t0 = time.time()
+        s = _state(lamp)
+        t1 = time.time()
+        now = lamp.get("/api/ntp").json()["now"]
+        t2 = time.time()
+        # the lamp's clock at the moment it answered the state request
+        at_state = now / 1000.0 - ((t1 + t2) / 2 - (t0 + t1) / 2)
+        diff = (s["timeline"]["pos"] - at_state % 10 + 5) % 10 - 5
+        assert abs(diff) <= 0.3, (s["timeline"], now)
+        assert s["timeline"]["loop"] is True and s["timeline"]["len"] == 10
+        time.sleep(0.7)
+
+
+def _gliding(a, tune):
+    """A 6 s loop whose colour, brightness and one tune glide from 1 s to 5 s."""
+    return {"script": a, "brightness": 50, "color": [200, 0, 0], "params": {tune["name"]: tune["min"]},
+            "loop": 6, "cues": [{"at": 1, "fade": 4, "brightness": 200, "color": [0, 0, 200],
+                                 "script": a, "params": {tune["name"]: tune["max"]}}]}
+
+
+def _manual_changes():
+    # (id, apply(lamp, a, b, tune), still_there(lamp, state, a, b, tune))
+    def tune_value(lamp, a, tune):
+        return next(t["value"] for t in _tunes(lamp, a) if t["name"] == tune["name"])
+    mid = lambda t: round((t["min"] + t["max"]) / 2, 2)
+    return [
+        ("colour", lambda lamp, a, b, t: lamp.post("/api/color", json={"color": [10, 200, 30]}),
+         lambda lamp, s, a, b, t: s["color"] == [10, 200, 30]),
+        ("brightness", lambda lamp, a, b, t: lamp.post("/api/brightness", json={"brightness": 77}),
+         lambda lamp, s, a, b, t: s["brightness"] == 77),
+        ("effect", lambda lamp, a, b, t: lamp.post("/api/play", json={"file": b}),
+         lambda lamp, s, a, b, t: s["current"] == b),
+        ("mode", lambda lamp, a, b, t: lamp.post("/api/mode", json={"mode": "api"}),
+         lambda lamp, s, a, b, t: s["mode"] == "api" and s["current"] is None),
+        ("tune", lambda lamp, a, b, t: lamp.put(f"/api/js/{a}/params", json={t["name"]: mid(t)}),
+         lambda lamp, s, a, b, t: abs(tune_value(lamp, a, t) - mid(t)) < 1e-3),
+    ]
+
+
+@pytest.mark.parametrize("change,still_there", [(c, k) for _, c, k in _manual_changes()],
+                         ids=[i for i, _, _ in _manual_changes()])
+def test_manual_change_ends_the_run(lamp, scenes, effects, on, change, still_there):
+    a, b = effects
+    tune = _tunes(lamp, a)[0]
+    assert scenes.put("tl-manual", _gliding(a, tune)).status_code == 200
+    _activate(lamp, "tl-manual")
+    time.sleep(1.5)   # inside the glide
+    assert _state(lamp)["timeline"] is not None
+    r = change(lamp, a, b, tune)
+    assert r.status_code == 200, r.text
+    s = _state(lamp)
+    assert s["timeline"] is None and s["scene"] is None, s
+    time.sleep(2)
+    s = _state(lamp)
+    assert s["timeline"] is None
+    assert still_there(lamp, s, a, b, tune), s
+
+
+def test_power_does_not_end_the_run(lamp, scenes, effects, on):
+    a, _ = effects
+    assert scenes.put("tl-power", {"script": a, "cues": [{"at": 8, "brightness": 90}]}).status_code == 200
+    _activate(lamp, "tl-power")
+    assert lamp.post("/api/power", json={"on": False}).status_code == 200
+    s1 = _state(lamp)
+    assert s1["on"] is False and s1["timeline"] is not None and s1["scene"] == "tl-power"
+    time.sleep(1)
+    s2 = _state(lamp)
+    assert s2["timeline"] is not None and s2["timeline"]["pos"] > s1["timeline"]["pos"]
+    assert lamp.post("/api/power", json={"on": True}).status_code == 200
+    time.sleep(1)
+    s3 = _state(lamp)
+    assert s3["on"] is True and s3["scene"] == "tl-power"
+    assert s3["timeline"]["pos"] > s2["timeline"]["pos"]
+    assert s3["current"] == a, "switched on again, the lamp shows the timeline's effect"
+
+
+def test_power_ends_a_run_that_sets_power(lamp, scenes, effects, on):
+    a, _ = effects
+    doc = {"script": a, "cues": [{"at": 1, "on": True}, {"at": 8, "brightness": 60}]}
+    assert scenes.put("tl-sets-power", doc).status_code == 200
+    _activate(lamp, "tl-sets-power")
+    assert _state(lamp)["timeline"] is not None
+    assert lamp.post("/api/power", json={"on": False}).status_code == 200
+    s = _state(lamp)
+    assert s["timeline"] is None and s["scene"] is None and s["on"] is False, s
+    time.sleep(1.5)   # past the cue that would switch it on
+    assert _state(lamp)["on"] is False
+
+
+def test_lamp_stays_dark_when_the_timeline_switches_effect(lamp, scenes, effects, on):
+    a, b = effects
+    doc = {"script": a, "cues": [{"at": 1.5, "script": b}, {"at": 3, "brightness": 70}]}
+    assert scenes.put("tl-dark", doc).status_code == 200
+    _activate(lamp, "tl-dark")
+    assert lamp.post("/api/power", json={"on": False}).status_code == 200
+    states = _watch(lamp, 4)
+    assert all(s["on"] is False for s in states), [s["on"] for s in states]
+    assert any(s["timeline"] and s["timeline"]["pos"] > 1.5 for s in states)
+    s = _state(lamp)
+    assert s["on"] is False and s["timeline"] is None
+    assert lamp.get("/api/play/current").json()["current"] == b, "the final look is saved"
+
+
+def test_missing_effect_in_a_cue_is_skipped(lamp, scenes, effects, on):
+    a, _ = effects
+    doc = {"script": a, "brightness": 30, "cues": [{"at": 1, "script": "no-such-effect", "brightness": 150}]}
+    assert scenes.put("tl-missing", doc).status_code == 200
+    _activate(lamp, "tl-missing")
+    time.sleep(2)
+    s = _state(lamp)
+    assert s["timeline"] is None, s
+    assert s["brightness"] == 150 and s["current"] == a, s
+
+
+def test_saving_or_deleting_the_running_scene_ends_it(lamp, scenes, effects, on):
+    a, b = effects
+    doc = {"script": a, "loop": 6, "cues": [{"at": 3, "script": b}]}
+    assert scenes.put("tl-edit", doc).status_code == 200
+    _activate(lamp, "tl-edit")
+    assert _state(lamp)["timeline"] is not None
+    assert scenes.put("tl-edit", doc).status_code == 200
+    assert _state(lamp)["timeline"] is None
+    _activate(lamp, "tl-edit")
+    assert _state(lamp)["timeline"] is not None
+    assert lamp.delete("/api/scenes/tl-edit").status_code == 200
+    s = _state(lamp)
+    assert s["timeline"] is None and s["scene"] is None, s
+
+
+def test_activating_a_plain_scene_ends_the_run(lamp, scenes, effects, on):
+    a, b = effects
+    assert scenes.put("tl-run", {"script": a, "loop": 6, "cues": [{"at": 3, "script": b}]}).status_code == 200
+    assert scenes.put("tl-plain-after", {"brightness": 90}).status_code == 200
+    _activate(lamp, "tl-run")
+    assert _state(lamp)["timeline"] is not None
+    _activate(lamp, "tl-plain-after")
+    s = _state(lamp)
+    assert s["timeline"] is None and s["brightness"] == 90, s
+    time.sleep(3.5)   # past the cue the stopped run would have played
+    assert _state(lamp)["timeline"] is None
+
+
+def test_no_writes_during_a_run(lamp, scenes, effects, on):
+    a, b = effects
+    doc = {"script": a, "brightness": 40, "loop": 6,
+           "cues": [{"at": 1, "fade": 2, "brightness": 200}, {"at": 3.5, "script": b}]}
+    assert scenes.put("tl-writes", doc).status_code == 200
+    _activate(lamp, "tl-writes")
+    time.sleep(1)
+    first = lamp.get("/api/debug/writes")
+    assert first.status_code == 200, first.text
+    time.sleep(20)
+    second = lamp.get("/api/debug/writes").json()
+    assert _state(lamp)["timeline"] is not None
+    assert second == first.json(), (first.json(), second)

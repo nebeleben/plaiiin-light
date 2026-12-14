@@ -77,7 +77,7 @@ Stable endpoints. Newer endpoints are added in the companion specs.
 | Method | Path | Returns / Body |
 |---|---|---|
 | GET  | `/api`              | Device info — `vendor`, `apiVersion`, `firmwareVersion`, `nodeName`, `deviceId`, `ledPin`, `ledClkPin`, `ledCount`, `ledType`, `lampType`, `lampForm`, `modelName`, `modelVersion`, `physicalW/H`, `logicalW/H`, `pixelGroupW/H`, `rotation`, `origin`, `serpentine`, `serpentineAxis`, button pins, `timedScenes` (whether the lamp plays timed scenes). |
-| GET  | `/api/state`        | `{on, color:[r,g,b], mode, brightness, currentScript?, scene?}` — `scene` (2.7.0): the scene last activated, while the lamp still shows it, else `null` (see [Scenes](#scenes-apiscenes)) |
+| GET  | `/api/state`        | `{on, color:[r,g,b], mode, brightness, currentScript?, scene?, timeline?}` — `scene` (2.7.0): the scene last activated, while the lamp still shows it, else `null` (see [Scenes](#scenes-apiscenes)); `timeline`: where a running timed scene is, else `null` (see [Timed scenes](#scenes-apiscenes)) |
 | GET  | `/api/whoami`       | `{role, paired}` — see sharing-api; an `ai` key also gets `{perms, maxBrightness, onlyWhenOn}`. |
 | GET  | `/api/openapi.json` | The whole HTTP contract as **OpenAPI 3** (source: [`openapi.json`](openapi.json)), served `Content-Encoding: gzip`. No auth — so an AI agent or tool-binding client can bind every operation from the lamp itself, before pairing. |
 | GET  | `/api/pair`         | `{paired:bool, hasToken:bool}` (no auth). |
@@ -187,6 +187,39 @@ whether the lamp can play them is `timedScenes` in `GET /api`.
   over 32; nothing is truncated),
   `scene too large`; a cue's own malformed field gets the message the scene
   field has (`brightness must be 0..255`, ...).
+
+**Playing a timed scene** (lamps with `timedScenes`). Activating it starts a
+*run*: the lamp works out the look for the present position itself and puts
+it up — colour, brightness and numeric tunes of the running effect glide over
+a cue's `fade`; effect, image, mode, power and switch-type tunes cut at the
+cue's time. A loop runs at `unix time mod loop` when the lamp has the time
+(`GET /api/ntp` synced), otherwise from the activation, like a scene that runs
+once. An effect started by the timeline gets its `time` from the timeline and
+its seed from the scene and the cue. A cue naming an effect or image the lamp
+does not have is skipped; the rest of it still applies.
+
+- While it runs, `GET /api/state` reports
+  `"timeline": {"pos": <s, one decimal>, "len": <s>, "loop": bool, "waiting": bool}`
+  (`len` is the loop length, or the end of the last cue's fade) and keeps
+  `scene` at the scene's name whatever the cues switch to; `timeline` is
+  `null` otherwise.
+- Nothing a run does is saved or sent to the swarm; MQTT state is published
+  at cuts and when a glide ends. The start look is saved once at the start,
+  and the look the lamp shows is saved once when the run ends.
+- A scene that runs once stops at its end and stays the current scene.
+- A run ends when any scene is activated (the same one starts again), when
+  the scene is saved, captured or deleted, on entering stream mode, and on
+  any manual change of effect, image, mode, colour, brightness or a tune
+  (HTTP, BLE, MQTT, buttons, a swarm peer's state). The lamp keeps the look
+  it had, the change goes on top, and `scene` becomes `null`.
+- Power does not end a run: switched off, the timeline keeps moving and
+  nothing lights up; switched on, the lamp shows the look for the present
+  position. A scene that sets `on` itself (in the start look or a cue) is
+  ended by a manual power change.
+
+`GET /api/debug/writes` (admin, lamps with `timedScenes`) answers
+`{"nvs": <count>, "files": <count>}`: NVS and file writes since boot, for
+tests that check a run writes nothing.
 
 Activation applies the fields in the order the lamp needs — content
 (script/image/mode), params, brightness, power (only when the scene sets

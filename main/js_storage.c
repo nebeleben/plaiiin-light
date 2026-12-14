@@ -2,6 +2,7 @@
 
 #include "esp_spiffs.h"
 #include "esp_log.h"
+#include "scene_run.h"   // write counter for GET /api/debug/writes
 #include "plbc.h"  /* PLBC_MAGIC / PLBC_VERSION for the .bc freshness check */
 
 #include <dirent.h>
@@ -57,6 +58,7 @@ esp_err_t js_storage_write_bc(const char *name, const void *buf, size_t len)
     if (len > MAX_SCRIPT_BYTES) return ESP_ERR_INVALID_SIZE;
     char path[96];
     full_path_bc(name, path, sizeof(path));
+    SCENE_RUN_COUNT_FILE_WRITE();
     FILE *f = fopen(path, "wb");
     if (!f) return ESP_FAIL;
     size_t wrote = fwrite(buf, 1, len, f);
@@ -183,6 +185,7 @@ esp_err_t js_storage_write(const char *name, const char *source, size_t len)
     if (len > MAX_SCRIPT_BYTES) return ESP_ERR_INVALID_SIZE;
     char path[96];
     full_path(name, path, sizeof(path));
+    SCENE_RUN_COUNT_FILE_WRITE();
     FILE *f = fopen(path, "wb");
     if (!f) {
         ESP_LOGE(TAG, "Can't open %s: %s", path, strerror(errno));

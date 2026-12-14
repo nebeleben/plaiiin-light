@@ -14,6 +14,7 @@
 #include "swarm_radio.h"    // PlanV3 V2.5 Task 1 — ESP-NOW coexistence spike
 #include "swarm.h"          // PlanV3 V2.5 Task 2 — swarm_notify_state() hooks
 #include "scene_api.h"      // "scene" in GET /api/state
+#include "scene_run.h"      // a manual change ends a running timed scene
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "esp_mac.h"
@@ -51,6 +52,19 @@ static void basecolor_commit_cb(void *arg)
     mqtt_client_publish_state();
 }
 
+// A timed scene saves its look at once: the colour wins over a pending
+// debounced write, and the cache stays true to NVS.
+void light_api_persist_color(uint8_t r, uint8_t g, uint8_t b)
+{
+    int32_t packed = ((int32_t)r << 16) | ((int32_t)g << 8) | (int32_t)b;
+    if (s_basecolor_timer) esp_timer_stop(s_basecolor_timer);
+    s_pending_basecolor = packed;
+    if (packed != s_last_persisted_basecolor) {
+        config_store_set_i32(CONFIG_KEY_BASE_COLOR, packed);
+        s_last_persisted_basecolor = packed;
+    }
+}
+
 static void schedule_basecolor_persist(int32_t packed)
 {
     s_pending_basecolor = packed;
@@ -83,9 +97,29 @@ static void persist_power(bool on)
 /// Read the persistent lamp mode ("api" or "js"). "stream" lives only on the
 /// websocket and is not persisted; if the websocket is in stream mode that
 /// takes precedence (returned to clients via /api/state).
+static volatile int s_live_mode = 0;   // timed scene: 0 none, 1 api, 2 js, 3 frame
+static const char *const LIVE_MODES[] = { "", "api", "js", "frame" };
+
 static void get_persistent_mode(char *out, size_t max_len)
 {
+    int live = s_live_mode;
+    if (live > 0 && live < 4) { snprintf(out, max_len, "%s", LIVE_MODES[live]); return; }
     config_get_str_or(CONFIG_KEY_LAMP_MODE, out, max_len, "api");
+}
+
+// While a timed scene runs, the mode its cues put up lives in RAM only (it is
+// saved when the run ends); NULL hands the mode back to NVS.
+void light_api_set_live_mode(const char *mode)
+{
+    int live = 0;
+    for (int i = 1; mode && i < 4; i++)
+        if (strcmp(mode, LIVE_MODES[i]) == 0) live = i;
+    s_live_mode = live;
+}
+
+void light_api_persist_power(bool on)
+{
+    persist_power(on);
 }
 
 /// Start playback of the persisted current_js. Returns ESP_OK if anything
@@ -123,13 +157,15 @@ static void on_fade_complete(bool was_off)
     char mode[16] = {0};
     get_persistent_mode(mode, sizeof(mode));
     if (strcmp(mode, "js") == 0) {
-        /* Stops whichever runtime is live — JS player or hardcoded effect. */
-        js_api_stop();
+        /* Stops whichever runtime is live — JS player or hardcoded effect.
+         * Quietly: power going off is not a change of the look. */
+        js_api_halt();
     }
 }
 
 void light_api_apply_power(bool on)
 {
+    scene_run_user_change(SCENE_RUN_POWER);
     // Remember the user's choice so a reboot/power-loss restores it (main.c).
     persist_power(on);
 
@@ -139,7 +175,11 @@ void light_api_apply_power(bool on)
     // the socket — the persisted JS effect must stay suspended. Without this
     // guard, powering on (clients send stream-mode THEN power-on) would
     // re-launch the JS player here and composite it on top of the stream.
-    if (strcmp(mode, "js") == 0 && ws_server_get_mode() != LAMP_MODE_STREAM) {
+    if (scene_run_active()) {
+        // A timed scene goes on through power: it puts its own look up.
+        led_control_power(on);
+        scene_run_wake();
+    } else if (strcmp(mode, "js") == 0 && ws_server_get_mode() != LAMP_MODE_STREAM) {
         if (on) {
             led_control_power(true);
             // start_current_js is idempotent — safe to call when the player
@@ -190,6 +230,7 @@ static void repaint_base_color(void)
 
 void light_api_apply_color_solid(uint8_t r, uint8_t g, uint8_t b)
 {
+    scene_run_user_change(SCENE_RUN_LOOK);
     char mode[16] = {0};
     get_persistent_mode(mode, sizeof(mode));
     bool content_mode = (strcmp(mode, "js") == 0) || (strcmp(mode, "frame") == 0);
@@ -207,6 +248,7 @@ void light_api_apply_color_solid(uint8_t r, uint8_t g, uint8_t b)
 // and BLE both persist-free apply it AND notify MQTT subscribers.
 void light_api_apply_brightness(uint8_t value)
 {
+    scene_run_user_change(SCENE_RUN_LOOK);
     // AI key with a brightness cap (only on the httpd task that authorised it).
     value = pairing_clamp_brightness(value);
     led_control_set_brightness(value);
@@ -217,6 +259,9 @@ void light_api_apply_brightness(uint8_t value)
 int light_api_apply_mode(const char *mode)
 {
     if (!mode) return -1;
+    if (strcmp(mode, "api") && strcmp(mode, "js") && strcmp(mode, "frame") && strcmp(mode, "stream"))
+        return -1;   // a bad mode changes nothing, a running timed scene included
+    scene_run_user_change(SCENE_RUN_LOOK);
     if (strcmp(mode, "api") == 0) {
         ws_server_set_mode(LAMP_MODE_API);
         js_api_stop();   /* stops either runtime; also clears current_name */
@@ -282,7 +327,7 @@ void light_api_get_persistent_mode(char *out, size_t out_len)
 // power-on can re-launch the player after an explicit setMode("stream").
 void light_api_enter_stream(void)
 {
-    js_api_stop();                       /* suspend JS player / hardcoded effect */
+    js_api_stop();                       /* suspend JS player / hardcoded effect; ends a timed scene */
     ws_server_set_mode(LAMP_MODE_STREAM);
 }
 
@@ -335,6 +380,7 @@ static esp_err_t power_handler(httpd_req_t *req)
 static esp_err_t color_handler(httpd_req_t *req)
 {
     if (pairing_http_check(req, PL_ROLE_USER) != ESP_OK) return ESP_FAIL;
+    scene_run_user_change(SCENE_RUN_LOOK);
     int content_len = req->content_len;
     if (content_len <= 0 || content_len > 8192) {
         httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid content length");
@@ -494,6 +540,7 @@ static esp_err_t frame_post_handler(httpd_req_t *req)
     int w = led_control_get_logical_w();
     int h = led_control_get_logical_h();
     size_t want = (size_t)(w * h * 3);
+    if (req->content_len == want) scene_run_user_change(SCENE_RUN_LOOK);
     if (req->content_len != want) {
         httpd_resp_set_status(req, "400 Bad Request");
         httpd_resp_set_type(req, "application/json");
@@ -979,15 +1026,22 @@ static esp_err_t state_get_handler(httpd_req_t *req)
     char scene_json[48] = "null";
     if (scene_api_current(scene, sizeof(scene))) snprintf(scene_json, sizeof(scene_json), "\"%s\"", scene);
 
-    char resp[320];
+    // A timed scene that runs or waits: where it is, in seconds.
+    char timeline[96] = "null";
+    scene_run_status_t tl;
+    if (scene_run_status(&tl))
+        snprintf(timeline, sizeof(timeline), "{\"pos\":%.1f,\"len\":%.1f,\"loop\":%s,\"waiting\":%s}",
+                 tl.pos_ms / 1000.0, tl.len_ms / 1000.0, tl.loop ? "true" : "false", tl.waiting ? "true" : "false");
+
+    char resp[448];
     if (current) {
         snprintf(resp, sizeof(resp),
-                 "{\"on\":%s,\"color\":[%u,%u,%u],\"mode\":\"%s\",\"brightness\":%u,\"current\":\"%s\",\"fps\":%.1f,\"scene\":%s}",
-                 on ? "true" : "false", br, bg, bb, mode, brightness, current, fps, scene_json);
+                 "{\"on\":%s,\"color\":[%u,%u,%u],\"mode\":\"%s\",\"brightness\":%u,\"current\":\"%s\",\"fps\":%.1f,\"scene\":%s,\"timeline\":%s}",
+                 on ? "true" : "false", br, bg, bb, mode, brightness, current, fps, scene_json, timeline);
     } else {
         snprintf(resp, sizeof(resp),
-                 "{\"on\":%s,\"color\":[%u,%u,%u],\"mode\":\"%s\",\"brightness\":%u,\"current\":null,\"fps\":%.1f,\"scene\":%s}",
-                 on ? "true" : "false", br, bg, bb, mode, brightness, fps, scene_json);
+                 "{\"on\":%s,\"color\":[%u,%u,%u],\"mode\":\"%s\",\"brightness\":%u,\"current\":null,\"fps\":%.1f,\"scene\":%s,\"timeline\":%s}",
+                 on ? "true" : "false", br, bg, bb, mode, brightness, fps, scene_json, timeline);
     }
     httpd_resp_set_type(req, "application/json");
     httpd_resp_sendstr(req, resp);
