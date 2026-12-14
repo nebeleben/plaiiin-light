@@ -318,7 +318,7 @@ static inline void tl_eval(const tl_doc_t *d, const tl_look_t *base, int64_t pos
             for (int a = 0, b = m - 1; a < b; a++, b--) { int x = wrap[a]; wrap[a] = wrap[b]; wrap[b] = x; }
             pr.wrap = wrap; pr.n_wrap = m;
         }
-    } else if (chain[0] > 0 && cl->content == TL_SCRIPT && base && base->content == TL_SCRIPT &&
+    } else if (chain[0] > 0 && tl__prev_named(d, TL__CONTENT, chain[0]) < 0 && cl->content == TL_SCRIPT && base && base->content == TL_SCRIPT &&
                strcmp(base->script, cl->script) == 0) {
         /* a cue naming the effect the lamp already runs continues it */
         pr.base = base;

@@ -428,6 +428,27 @@ static void wrap_into_another_effect_cuts_tunes(void)
     assert(strcmp(s.script, "a") == 0 && s.params[0].value == 1.0f);
 }
 
+static void returning_to_base_effect_after_another_restarts_it(void)
+{
+    reset();
+    tl_look_t base = {0};
+    set_script(&base, "a"); set_param(&base, "speed", 1);
+    set_script(cue(1000, 0), "b");
+    tl_look_t *c = cue(10000, 10000);
+    set_script(c, "a"); set_param(c, "speed", 3);
+    tl_state_t s = E_(&base, 15000);
+    assert(s.content_cue == 1 && s.content_since_ms == 5000);
+    assert(s.params[0].value == 3.0f && !s.gliding);
+
+    reset();
+    set_script(&D.start, "b");
+    c = cue(10000, 10000);
+    set_script(c, "a"); set_param(c, "speed", 3);
+    s = E_(&base, 15000);
+    assert(s.content_cue == 0 && s.content_since_ms == 5000);
+    assert(s.params[0].value == 3.0f && !s.gliding);
+}
+
 static void next_wake_reaches_the_end_of_a_run_once_scene(void)
 {
     reset();
@@ -468,6 +489,7 @@ int main(void)
     T(start_look_owns_the_clock_even_when_base_runs_the_effect);
     T(tunes_glide_round_the_loop_wrap);
     T(wrap_into_another_effect_cuts_tunes);
+    T(returning_to_base_effect_after_another_restarts_it);
     T(next_wake_reaches_the_end_of_a_run_once_scene);
     T(test_validate);
     printf("test_timeline: %d tests ok\n", n_tests);
