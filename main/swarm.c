@@ -183,6 +183,19 @@ static volatile bool    s_timed_pending = false;
 static char             s_timed_name[SW_MAX_NAME_LEN + 1];
 static int64_t          s_timed_start_ms;
 static bool             s_timed_on;
+// Kind 3 goes out three times with the same seq (receivers drop the copies
+// at de-dupe): the copies, worker-task-only. A copy is skipped once any
+// other packet of ours has gone out since (s_seq moved on).
+#define SW_TIMED_COPIES        2
+#define SW_TIMED_COPY_GAP_MS   100
+static uint8_t          s_timed_pkt[SW_EXT_HDR_LEN + 2 + SW_MAX_NAME_LEN + SW_TIMED_BODY_LEN + SW_HMAC_LEN];
+static size_t           s_timed_pkt_len;
+static uint32_t         s_timed_pkt_next_seq;
+static int              s_timed_copies_left;
+static int64_t          s_timed_copy_at_ms;
+// A run ended here by a change (not by itself, not by another timed start):
+// the next state snapshot is sent twice, the second ~200 ms later.
+static volatile bool    s_snapshot_twice = false;
 #endif
 
 // Diagnostics — written only by the worker task; read from any task via
@@ -610,6 +623,30 @@ static void swarm_broadcast_timed(const char *name, int64_t start_ms, bool on)
     for (int i = 0; i < 8; i++) buf[off++] = (uint8_t)(t >> (8 * i));
     buf[off++] = on ? 1 : 0;
     swarm_send_ext(buf, off);
+    // The same bytes (same seq) twice more, see swarm_send_timed_copy().
+    s_timed_pkt_len = off + SW_HMAC_LEN;
+    memcpy(s_timed_pkt, buf, s_timed_pkt_len);
+    s_timed_pkt_next_seq = s_seq;
+    s_timed_copies_left = SW_TIMED_COPIES;
+    s_timed_copy_at_ms = esp_timer_get_time() / 1000 + SW_TIMED_COPY_GAP_MS;
+}
+
+// A lost kind 3 is not healed by any later packet, so it goes out three
+// times; the copies carry the first one's seq, so a member that got it drops
+// them at de-dupe (nothing starts or is relayed twice). Called by the worker
+// between received packets; returns ms until the next copy is due (-1: none).
+static int32_t swarm_send_timed_copy(void)
+{
+    if (s_timed_copies_left <= 0) return -1;
+    if (s_seq != s_timed_pkt_next_seq || !s_member || !s_enabled) {   // superseded
+        s_timed_copies_left = 0;
+        return -1;
+    }
+    int64_t now = esp_timer_get_time() / 1000;
+    if (now < s_timed_copy_at_ms) return (int32_t)(s_timed_copy_at_ms - now);
+    swarm_radio_send(s_timed_pkt, s_timed_pkt_len);
+    s_timed_copy_at_ms = now + SW_TIMED_COPY_GAP_MS;
+    return --s_timed_copies_left > 0 ? SW_TIMED_COPY_GAP_MS : -1;
 }
 #endif
 
@@ -911,12 +948,15 @@ static void swarm_worker_task(void *arg)
     // at all: boot runs before got-IP, so the activate()-time call alone
     // misses virtually every boot).
     int recapture_countdown = 0;
+    int32_t wait_ms = 100;
     for (;;) {
         swarm_rx_item_t item;
-        BaseType_t got = xQueueReceive(s_rx_queue, &item, pdMS_TO_TICKS(100));
+        TickType_t wait = pdMS_TO_TICKS(wait_ms);
+        BaseType_t got = xQueueReceive(s_rx_queue, &item, wait > 0 ? wait : 1);
         if (got == pdTRUE) {
             swarm_handle_rx(&item);
         }
+        wait_ms = 100;
 
         // Scene first: peers then activate their own copy, and the v1
         // snapshot that follows finds them already showing it.
@@ -948,6 +988,8 @@ static void swarm_worker_task(void *arg)
             taskEXIT_CRITICAL(&s_ext_lock);
             swarm_broadcast_timed(name, start_ms, on);
         }
+        int32_t copy_in = swarm_send_timed_copy();
+        if (copy_in >= 0 && copy_in < wait_ms) wait_ms = copy_in > 0 ? copy_in : 1;
 #else
         (void)scene_sent;
 #endif
@@ -956,6 +998,17 @@ static void swarm_worker_task(void *arg)
             if (now_ms() - s_tx_pending_since_ms >= 100) {
                 s_tx_pending = false;
                 swarm_broadcast_snapshot();
+#ifdef CONFIG_PLAIIIN_TIMED_SCENES
+                // After a run ended here: once more ~200 ms later, as a new
+                // packet. A member still in its run took the first as a power
+                // change (power differed); this one has its power and ends its
+                // run with the look. For every other member it changes nothing.
+                if (s_snapshot_twice) {
+                    s_snapshot_twice = false;
+                    s_tx_pending_since_ms = now_ms() + 100;
+                    s_tx_pending = true;
+                }
+#endif
             }
         }
 
@@ -1156,6 +1209,14 @@ void swarm_notify_scene(const char *name)
 }
 
 #ifdef CONFIG_PLAIIIN_TIMED_SCENES
+void swarm_notify_run_ended(void)
+{
+    // A run ended while applying a peer's packet sends nothing (no loop).
+    if (!s_member || !s_enabled) return;
+    if (s_applying && xTaskGetCurrentTaskHandle() == s_worker_task_handle) return;
+    s_snapshot_twice = true;
+}
+
 void swarm_notify_timed(const char *name, int64_t start_at_ms, bool on)
 {
     // Quiet only for the worker's own applies (a start received over the
@@ -1168,6 +1229,7 @@ void swarm_notify_timed(const char *name, int64_t start_at_ms, bool on)
     s_timed_start_ms = start_at_ms;
     s_timed_on = on;
     s_timed_pending = true;
+    s_snapshot_twice = false;   // the run that ended was replaced by this start
     taskEXIT_CRITICAL(&s_ext_lock);
 }
 #endif

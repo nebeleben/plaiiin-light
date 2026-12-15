@@ -149,25 +149,14 @@ def _rx(lamp):
     return lamp.get("/api/swarm/stats").json()["rx"]
 
 
-def _send(what, trigger, receiver, frames, wait):
-    """trigger(), then wait() -> (ok, result). ESP-NOW broadcasts have no
-    retry, and about 3 % are lost between the two test lamps (measured with
-    the debug ping, with and without load). Only when wait() is not ok AND the
-    receiver's radio counter shows that fewer than `frames` frames arrived
-    (lost on the air, not ignored) is the trigger run once more, and said so;
-    a frame that arrived and was not acted on fails the test."""
-    for attempt in (1, 2):
-        rx0 = _rx(receiver)
-        trigger()
-        time.sleep(QUIET)
-        ok, result = wait()
-        if ok:
-            return result
-        got = _rx(receiver) - rx0
-        if got >= frames or attempt == 2:
-            return result
-        print(f"\n{what}: {frames - got} of {frames} frame(s) lost on the air, sent once more")
-    return result
+def _heard(lamp, rx0, sent):
+    """For a failure message: how many of the frames sent the radio got."""
+    return f"{lamp.base} received {_rx(lamp) - rx0} frame(s) of {sent} sent (ESP-NOW has no retry)"
+
+
+def _brief(states):
+    keys = ("on", "scene", "current", "color", "brightness", "timeline")
+    return [{k: s.get(k) for k in keys} for s in states]
 
 
 def _playing(states):
@@ -194,17 +183,13 @@ def _start_both(lamp, lamp2, scenes, effects):
     scenes.put(lamp, NAME, _timed_doc(a, 90))
     scenes.put(lamp2, NAME, _timed_doc(a, 160))
 
-    def activate():
-        r = lamp.post(f"/api/scenes/{NAME}/activate")
-        assert r.status_code == 200 and r.json()["timed"] is True, r.text
-
-    def both_report_timeline():   # within 2 s of the activation
-        st = _until((lamp, lamp2), lambda st: all(s["timeline"] for s in st), 2 - QUIET)
-        return all(s["timeline"] for s in st), st
-
-    # kind 1 (the name) and kind 3 (the start) reach the second lamp
-    states = _send("start", activate, lamp2, 2, both_report_timeline)
-    assert all(s["timeline"] for s in states), states
+    rx0 = _rx(lamp2)
+    r = lamp.post(f"/api/scenes/{NAME}/activate")
+    assert r.status_code == 200 and r.json()["timed"] is True, r.text
+    time.sleep(QUIET)   # within 2 s of the activation:
+    states = _until((lamp, lamp2), lambda st: all(s["timeline"] for s in st), 2 - QUIET)
+    # kind 1, then kind 3 three times
+    assert all(s["timeline"] for s in states), (_brief(states), _heard(lamp2, rx0, 4))
     states = _until((lamp, lamp2), _playing, 2)
     assert _playing(states), states
     return states
@@ -233,40 +218,38 @@ def _power(lamp, on):
 
 
 def _all_on(lamps, on):
-    st = _until(lamps, lambda st: all(s["on"] is on for s in st), 3)
-    return all(s["on"] is on for s in st), st
+    time.sleep(QUIET)
+    return _until(lamps, lambda st: all(s["on"] is on for s in st), 3)
 
 
 def test_power_from_one_member_keeps_both_running(swarm, scenes, effects):
     lamp, lamp2 = swarm
     _start_both(lamp, lamp2, scenes, effects)
-    off = _send("power off", lambda: _power(lamp, False), lamp2, 1,
-                lambda: _all_on(swarm, False))
-    assert all(s["on"] is False and s["timeline"] for s in off), off
+    rx0 = _rx(lamp2)
+    _power(lamp, False)
+    off = _all_on(swarm, False)
+    assert all(s["on"] is False and s["timeline"] for s in off), (_brief(off), _heard(lamp2, rx0, 1))
     time.sleep(1)
     later = [_state(l) for l in swarm]
     for before, after in zip(off, later):
         assert after["on"] is False and after["timeline"], after
         assert after["timeline"]["pos"] > before["timeline"]["pos"], (before, after)
-    on = _send("power on", lambda: _power(lamp, True), lamp2, 1,
-               lambda: _all_on(swarm, True))
-    assert all(s["on"] is True and s["timeline"] and s["scene"] == NAME for s in on), on
+    rx0 = _rx(lamp2)
+    _power(lamp, True)
+    on = _all_on(swarm, True)
+    assert all(s["on"] is True and s["timeline"] and s["scene"] == NAME for s in on), (_brief(on), _heard(lamp2, rx0, 1))
 
 
 def test_colour_change_on_one_member_ends_both(swarm, scenes, effects):
     lamp, lamp2 = swarm
     _start_both(lamp, lamp2, scenes, effects)
-
-    def colour():
-        assert lamp.post("/api/color", json={"color": [12, 34, 56]}).status_code == 200
-
-    def peer_ended():
-        s = _until([lamp2], lambda st: st[0]["timeline"] is None, 3)[0]
-        return s["timeline"] is None, s
-
-    s2 = _send("colour", colour, lamp2, 1, peer_ended)
+    rx0 = _rx(lamp2)
+    assert lamp.post("/api/color", json={"color": [12, 34, 56]}).status_code == 200
+    time.sleep(QUIET)
     assert _state(lamp)["timeline"] is None
-    assert s2["timeline"] is None, s2
+    s2 = _until([lamp2], lambda st: st[0]["timeline"] is None, 3)[0]
+    # a run ended by hand: the snapshot is sent twice
+    assert s2["timeline"] is None, (_brief([s2]), _heard(lamp2, rx0, 2))
     assert s2["color"] == [12, 34, 56], "the change itself is mirrored as always"
 
 
@@ -283,21 +266,14 @@ def test_member_without_the_scene_is_left_alone(swarm, scenes, effects):
     assert before["current"] == b and before["brightness"] == 140, before
     scenes.put(lamp, NAME, {"script": a, "color": [200, 0, 0], "brightness": 90,
                             "cues": [{"at": 20, "brightness": 90}]})
-
-    def activate():
-        r = lamp.post(f"/api/scenes/{NAME}/activate")
-        assert r.status_code == 200 and r.json()["timed"] is True, r.text
-
-    def heard():
-        # The run reports its position from the start time on; its start look
-        # is up a few tens of ms later (the first step saves it first).
-        s1 = _until([lamp], lambda st: _playing(st) and st[0]["brightness"] == 90, 3)[0]
-        assert s1["timeline"] and s1["brightness"] == 90, s1
-        time.sleep(1.5)
-        return False, None   # only the frame count says whether the peer heard it
-
     rx0 = _rx(lamp2)
-    _send("start", activate, lamp2, 2, heard)
+    r = lamp.post(f"/api/scenes/{NAME}/activate")
+    assert r.status_code == 200 and r.json()["timed"] is True, r.text
+    time.sleep(QUIET)
+    s1 = _until([lamp], lambda st: _playing(st) and st[0]["brightness"] == 90, 3)[0]
+    assert s1["timeline"] and s1["brightness"] == 90, s1
+    time.sleep(1.5)
+    # kind 1 and at least one copy of kind 3 reached it (not a vacuous pass)
     assert _rx(lamp2) - rx0 >= 2, "the second lamp never heard the start"
     after = _state(lamp2)
     for key in ("color", "brightness", "current", "mode", "on", "scene"):
@@ -311,17 +287,43 @@ def test_plain_scene_still_mirrors(swarm, scenes, effects):
     doc = {"script": b, "color": [0, 200, 0], "brightness": 70}
     scenes.put(lamp, "sw-plain", doc)
     scenes.put(lamp2, "sw-plain", doc)
-
-    def activate():
-        r = lamp.post("/api/scenes/sw-plain/activate")
-        assert r.status_code == 200 and r.json()["timed"] is False, r.text
-
-    def shown():
-        s = _until([lamp2], lambda st: st[0]["scene"] == "sw-plain" and st[0]["brightness"] == 70, 3)[0]
-        return s["scene"] == "sw-plain" and s["brightness"] == 70, s
-
+    rx0 = _rx(lamp2)
+    r = lamp.post("/api/scenes/sw-plain/activate")
+    assert r.status_code == 200 and r.json()["timed"] is False, r.text
+    time.sleep(QUIET)
     # kind 1 (the name), then the state snapshot
-    s2 = _send("plain scene", activate, lamp2, 2, shown)
-    assert s2["scene"] == "sw-plain" and s2["current"] == b, s2
+    s2 = _until([lamp2], lambda st: st[0]["scene"] == "sw-plain" and st[0]["brightness"] == 70, 3)[0]
+    assert s2["scene"] == "sw-plain" and s2["current"] == b, (_brief([s2]), _heard(lamp2, rx0, 2))
     assert s2["color"] == [0, 200, 0] and s2["brightness"] == 70, s2
     assert s2["timeline"] is None, s2
+
+
+def test_power_and_look_together_end_the_member_run(swarm, scenes, effects):
+    """A snapshot that changes power and look at once (here: a plain scene the
+    member lacks, activated with "on": true on a switched-off origin) ends the
+    member's run too: after a run ends on the origin, the origin sends its
+    snapshot twice; the member takes the first as a power change and the
+    second, with its power now the same, as a change of the look."""
+    lamp, lamp2 = swarm
+    _, b = effects
+    _start_both(lamp, lamp2, scenes, effects)
+    rx0 = _rx(lamp2)
+    _power(lamp, False)
+    off = _all_on(swarm, False)
+    assert all(s["on"] is False and s["timeline"] for s in off), (_brief(off), _heard(lamp2, rx0, 1))
+    scenes.put(lamp, "sw-on", {"script": b, "color": [0, 90, 200], "brightness": 60})
+    rx0 = _rx(lamp2)
+    r = lamp.post("/api/scenes/sw-on/activate", json={"on": True})
+    assert r.status_code == 200 and r.json()["power"] == "on", r.text
+    t0 = time.time()
+    time.sleep(0.5)
+
+    def done(st):
+        return (all(s["on"] is True and s["timeline"] is None for s in st)
+                and st[1]["color"] == [0, 90, 200] and st[1]["brightness"] == 60)
+
+    states = _until(swarm, done, 1.0, every=0.2)
+    took = time.time() - t0
+    # kind 1 (a scene it lacks) and the snapshot twice
+    assert done(states), (_brief(states), _heard(lamp2, rx0, 3))
+    assert took <= 1.6, f"took {took:.2f} s"

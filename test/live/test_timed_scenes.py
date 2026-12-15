@@ -59,7 +59,10 @@ def effects(lamp):
     assert r.status_code == 200, r.text
     names = r.json()["scripts"]
     assert len(names) >= 2, "the lamp needs two effects to build timed scenes"
-    return names[0], names[1]
+    # The first effect with tunes (the tune tests glide one); the listing order
+    # changes, e.g. after an OTA, so the first effect listed may have none.
+    a = next((n for n in names if _tunes(lamp, n)), names[0])
+    return a, next(n for n in names if n != a)
 
 
 def _is_error(r, message):
@@ -386,7 +389,10 @@ def _manual_changes():
                          ids=[i for i, _, _ in _manual_changes()])
 def test_manual_change_ends_the_run(lamp, scenes, effects, on, change, still_there):
     a, b = effects
-    tune = _tunes(lamp, a)[0]
+    tunes = _tunes(lamp, a)
+    if not tunes:
+        pytest.skip("no effect on the lamp has tunes")
+    tune = tunes[0]
     assert scenes.put("tl-manual", _gliding(a, tune)).status_code == 200
     _activate(lamp, "tl-manual")
     time.sleep(1.5)   # inside the glide

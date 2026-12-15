@@ -605,7 +605,12 @@ and HMAC rules.
 - **Timed scene started (kind 3, lamps with `timedScenes`):** a lamp that
   starts a [timed scene](#scenes-apiscenes) sends kind 1 with its name (a
   member on older firmware activates its own copy's start look from that,
-  and ignores kind 3) and then kind 3 — and **no** v1 snapshot. If the
+  and ignores kind 3) and then kind 3 — and **no** v1 snapshot. Kind 3
+  goes out three times with the **same** `seq`: ~30 ms after kind 1, then
+  ~100 ms and ~200 ms later (a lost kind 3 is not healed by any later
+  packet); a member that got one drops the others at the replay check, so
+  nothing starts or is relayed twice. The copies stop once the origin sends
+  any other packet. If the
   activation had no `startAt` and the lamp has the time, it starts the run
   itself at now + 500 ms and sends that time, so the members can meet it;
   a lamp without the time starts at once and sends `0`. Flag bit 0 is the
@@ -625,6 +630,16 @@ and HMAC rules.
   sets power is ended by it, as by a local power change); otherwise it is
   applied as always, which ends the run. Plain scenes are sent as before:
   kind 1, then the snapshot.
+- **A run that ends by a change sends its snapshot twice.** When a timed
+  run (playing or waiting) ends on a member by anything other than reaching
+  its end or another timed start — a manual change, a plain scene, saving or
+  deleting the scene — the next v1 snapshot from that member goes out twice,
+  the second ~200 ms after the first as a new packet (new `seq`, current
+  state). A member still in its run takes the first as a power change when
+  the power differs (it keeps running) and the second, with the same power
+  now, as a change of the look, so it ends its run and takes the look; for
+  every other member the second changes nothing. A member that ends its run
+  because of a received snapshot sends nothing.
 - **No echo:** applying a received packet never broadcasts one of its own.
 
 ## Form factors & geometry

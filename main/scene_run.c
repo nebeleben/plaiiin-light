@@ -26,6 +26,7 @@
 
 #include "scene_api.h"
 #include "scene_store.h"
+#include "swarm.h"
 #include "light_api.h"
 #include "js_api.h"
 #include "js_player.h"
@@ -213,19 +214,32 @@ static void follow_clock(void)
     ESP_LOGI(TAG, "'%s' follows the clock now", s_name);
 }
 
-// Under s_lock, at the start: the start look becomes the lamp's lasting state
-// and the run record is written (not again on a resume; a run that only
-// waited leaves no record), and a run-once scene notes what the lamp shows.
+// Under s_lock, at the start, before the first step: a run-once scene notes
+// what the lamp shows (a glide with nothing before it starts from there).
 static void begin(void)
 {
-    if (!s_resume) {
-        if (s_doc->loop_ms == 0) capture_base();
-        sr_save_look(s_run, &s_doc->start, s_cap);
-        scene_run_record_save(s_name, s_cap);   // one write; end_run erases it
-        s_recorded = true;
-    }
+    if (!s_resume && s_doc->loop_ms == 0) capture_base();
     s_run->ap.lit = led_control_is_on();
     s_begun = true;
+}
+
+// Under s_lock, right after the first step: the start look becomes the lamp's
+// lasting state and the run record is written (not again on a resume; a run
+// that only waited leaves no record). After the step, so what is seen at the
+// start time does not wait for the writes, which take a different time on
+// every lamp.
+static void save_start(void)
+{
+    if (s_resume) return;
+    sr_save_look(s_run, &s_doc->start, s_cap);
+    scene_run_record_save(s_name, s_cap);   // one write; end_run erases it
+    s_recorded = true;
+    // Saving a built-in effect's tunes also sets them live: the tunes the
+    // step put up (the look at the entry position) go back.
+    applied_t *ap = &s_run->ap;
+    if (ap->look.content == TL_SCRIPT && ap->content_up && ap->look.n_params > 0 &&
+        sr_params_json(s_run, ap->look.params, ap->look.n_params))
+        js_api_params_live(ap->look.script, s_run->json);
 }
 
 // Under s_lock: a step at the present position; ends a run-once scene at its
@@ -233,7 +247,8 @@ static void begin(void)
 static bool run_step(int32_t *next_ms)
 {
     follow_clock();
-    if (!s_begun) begin();
+    bool first = !s_begun;
+    if (first) begin();
     tl_pos_t p = position();
     bool publish = step(p.pos_ms);
     if (s_on) {   // "on": true, once the look is in place; announced to no one but MQTT
@@ -243,6 +258,7 @@ static bool run_step(int32_t *next_ms)
         step(p.pos_ms);   // the content goes up now that the lamp is lit
         publish = true;
     }
+    if (first) save_start();
     if (p.ended) {
         end_run();
         scene_api_set_current(s_name);   // stays current under the signature rule
@@ -419,7 +435,11 @@ bool scene_run_wait_plain(const char *name, const scene_run_opts_t *opts, bool s
 {
     if (!s_lock || !s_task || !opts->has_start_at || opts->start_at_ms <= wall_ms()) return false;
     xSemaphoreTake(s_lock, portMAX_DELAY);
-    if (s_active) end_run();
+    if (s_active) {
+        bool timed = !s_plain;
+        end_run();
+        if (timed) swarm_notify_run_ended();   // a plain scene took over
+    }
     snprintf(s_name, sizeof(s_name), "%s", name);
     s_plain = true;
     s_plain_power = sets_power;
@@ -440,7 +460,11 @@ void scene_run_stop(void)
 {
     if (!s_active) return;
     xSemaphoreTake(s_lock, portMAX_DELAY);
-    if (s_active) end_run();
+    if (s_active) {
+        bool timed = !s_plain;
+        end_run();
+        if (timed) swarm_notify_run_ended();   // a plain scene took over
+    }
     xSemaphoreGive(s_lock);
 }
 
@@ -452,7 +476,10 @@ void scene_run_user_change(scene_run_change_t what)
         ESP_LOGI(TAG, "'%s' ended by a manual change", s_name);
         bool plain = s_plain;
         end_run();
-        if (!plain) scene_api_set_current(NULL);   // a plain scene's wait was never current
+        if (!plain) {
+            scene_api_set_current(NULL);   // a plain scene's wait was never current
+            swarm_notify_run_ended();      // members still in theirs end them too
+        }
     }
     xSemaphoreGive(s_lock);
 }
