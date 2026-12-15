@@ -205,8 +205,7 @@ menu "PlaiiinLightOS Configuration"
                 A scene may hold up to 16 cues that change the look over time.
                 Storing and checking such documents is always built in; this
                 switches the player on. Reported as "timedScenes" by GET /api,
-                so apps offer the feature only on lamps that have it. Off on
-                the ESP32-C5 (no flash left).
+                so apps offer the feature only on lamps that have it.
     endmenu
 
 endmenu

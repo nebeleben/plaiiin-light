@@ -21,7 +21,10 @@ CONFIG_BT_NIMBLE_ROLE_OBSERVER=n
 CONFIG_ESP_WIFI_ENTERPRISE_SUPPORT=n
 
 # More of the same, 2026-12-15, when the slot was down to 1,888 bytes free.
-# Together these free about 59 KB (61,472 bytes free afterwards):
+# Together these free about 59 KB (61,472 bytes free afterwards). That made
+# room for the timed-scene player, which had been switched off on the C5
+# (CONFIG_PLAIIIN_TIMED_SCENES=n) for lack of flash: it takes 16,208 bytes,
+# which leaves 45,264 bytes free.
 # - IPv6. Nothing in the firmware speaks it and a lamp never takes an IPv6
 #   address (nobody calls esp_netif_create_ip6_linklocal), so the stack is
 #   idle code. LWIP_IPV6 alone does not switch off: the project still lists
@@ -44,7 +47,3 @@ CONFIG_MBEDTLS_SSL_RENEGOTIATION=n
 CONFIG_MBEDTLS_CLIENT_SSL_SESSION_TICKETS=n
 CONFIG_MBEDTLS_SSL_ALPN=n
 CONFIG_ESP_WIFI_SOFTAP_SAE_SUPPORT=n
-
-# Timed scenes: the player does not fit the C5's flash. Storing and checking
-# such scenes stays built in; GET /api reports "timedScenes": false.
-CONFIG_PLAIIIN_TIMED_SCENES=n

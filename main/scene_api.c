@@ -54,8 +54,6 @@ static const char *TAG = "scene_api";
 
 static esp_err_t send_err_json(httpd_req_t *req, int status, const char *msg)
 {
-    char code[8];
-    snprintf(code, sizeof(code), "%d", status);
     httpd_resp_set_status(req, status == 400 ? "400 Bad Request" :
                                status == 404 ? "404 Not Found" :
                                status == 409 ? "409 Conflict" :
@@ -64,7 +62,7 @@ static esp_err_t send_err_json(httpd_req_t *req, int status, const char *msg)
                                "500 Internal Server Error");
     httpd_resp_set_type(req, "application/json");
     char body[128];
-    snprintf(body, sizeof(body), "{\"error\":\"%s\",\"code\":%s}", msg, code);
+    snprintf(body, sizeof(body), "{\"error\":\"%s\",\"code\":%d}", msg, status);
     httpd_resp_sendstr(req, body);
     return ESP_FAIL;
 }
