@@ -147,7 +147,7 @@ written with `PUT` is still honoured, for integrations that want a deliberate
 |---|---|---|---|
 | GET    | `/api/scenes`                  | user    | `{scenes:[{name, scene}]}` — every scene with its document (sent in chunks, one document at a time; a corrupt file is skipped). |
 | GET    | `/api/scenes/<name>`           | user    | The document. |
-| PUT    | `/api/scenes/<name>`           | creator | The document (validated, overwrites; at most 4096 bytes). `507` at the cap. A timeline in the document is checked too (see below). |
+| PUT    | `/api/scenes/<name>`           | creator | The document (validated, overwrites; at most 4096 bytes). `507` at the cap. A timeline in the document is checked too (see below); `503` `out of memory` when the lamp has no memory free to check it (nothing is stored; try again). |
 | DELETE | `/api/scenes/<name>`           | creator | — |
 | POST   | `/api/scenes/<name>/capture`   | creator | Snapshot the lamp's **current** state under `<name>`; returns `{status, name, scene}`. |
 | POST   | `/api/scenes/<name>/activate`  | user    | Apply it. Optional body `{startAt, on}` (see [Starting a scene](#starting-a-scene-startat-on)). Returns `{status, scene, timed, clock, power}`; `404` for a missing scene/script/image. |

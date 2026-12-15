@@ -1,11 +1,39 @@
 #include <assert.h>
 #include <stdbool.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "timeline.h"
 
-static tl_doc_t D;
-static void reset(void) { memset(&D, 0, sizeof D); }
+/* timeline_json.c with its allocations counted: the sizes it asks for, and 64
+ * guard bytes after the block that must still be intact once it returns.
+ * (The host build has no address sanitizer.) */
+#define GUARD 64
+static struct { int n; size_t last, max; unsigned char *block; bool fail; } A;
+static void *counted_malloc(size_t size)
+{
+    A.n++;
+    A.last = size;
+    if (size > A.max) A.max = size;
+    if (A.fail) return NULL;
+    A.block = malloc(size + GUARD);
+    if (A.block) memset(A.block + size, 0xA5, GUARD);
+    return A.block;
+}
+static bool guard_intact(void)
+{
+    for (int i = 0; i < GUARD; i++)
+        if (A.block[A.last + i] != 0xA5) return false;
+    return true;
+}
+#define malloc counted_malloc
+#include "timeline_json.c"
+#undef malloc
+
+/* A document with room for every cue. */
+static union { tl_doc_t doc; unsigned char room[sizeof(tl_doc_t) + TL_MAX_CUES * sizeof(tl_look_t)]; } U;
+#define D U.doc
+static void reset(void) { memset(&U, 0, sizeof U); }
 
 /* Append a cue (a pointer to it) with the given time and fade. */
 static tl_look_t *cue(int32_t at_ms, int32_t fade_ms)
@@ -457,6 +485,87 @@ static void next_wake_reaches_the_end_of_a_run_once_scene(void)
     assert(tl_next_wake_ms(&D, 15000) == -1);
 }
 
+/* ---- a document's size follows its cues ---------------------------------- */
+
+static void doc_size_follows_the_cues(void)
+{
+    assert(sizeof U >= tl_doc_size(TL_MAX_CUES));
+    assert(tl_doc_size(0) == sizeof(tl_doc_t));
+    assert(tl_doc_size(2) == sizeof(tl_doc_t) + 2 * sizeof(tl_look_t));
+    assert(tl_doc_size(2) < 2400);                 /* three looks, about 2.3 KB */
+    assert(tl_doc_size(16) == sizeof(tl_doc_t) + 16 * sizeof(tl_look_t));
+    assert(tl_doc_size(16) > 17 * sizeof(tl_look_t));
+}
+
+static tl_doc_t *parse(const char *json, const char **bad)
+{
+    cJSON *j = cJSON_Parse(json);
+    assert(j);
+    memset(&A, 0, sizeof A);
+    tl_doc_t *d = tl_doc_from_json(j, bad);
+    cJSON_Delete(j);
+    return d;
+}
+
+static void two_cues_parse_into_the_room_of_two(void)
+{
+    const char *bad = "unset";
+    tl_doc_t *d = parse("{\"color\":[1,2,3],\"loop\":60,"
+                        "\"cues\":[{\"at\":10,\"fade\":2,\"script\":\"a\",\"params\":{\"speed\":2}},"
+                                  "{\"at\":20,\"brightness\":9}]}", &bad);
+    assert(d && bad == NULL);
+    assert(A.n == 1 && A.last == tl_doc_size(2) && guard_intact());
+    assert(d->n_cues == 2 && d->loop_ms == 60000 && d->start.has_color);
+    assert(d->cues[0].at_ms == 10000 && d->cues[0].fade_ms == 2000 && strcmp(d->cues[0].script, "a") == 0);
+    assert(d->cues[0].n_params == 1 && d->cues[0].params[0].value == 2.0f);
+    assert(d->cues[1].at_ms == 20000 && d->cues[1].has_brightness && d->cues[1].brightness == 9);
+    free(d);
+
+    d = parse("{\"loop\":60}", &bad);
+    assert(d && A.last == tl_doc_size(0) && guard_intact() && d->n_cues == 0);
+    free(d);
+}
+
+/* {<head>"cues":[17 cues]} */
+static const char *seventeen_cues(char *json, size_t cap, const char *head)
+{
+    size_t off = (size_t)snprintf(json, cap, "{%s\"cues\":[", head);
+    for (int i = 0; i < 17; i++)
+        off += (size_t)snprintf(json + off, cap - off, "%s{\"at\":%d}", i ? "," : "", i + 1);
+    snprintf(json + off, cap - off, "]}");
+    return json;
+}
+
+static void too_many_cues_size_nothing(void)
+{
+    char json[512];
+    const char *bad = NULL;
+    assert(parse(seventeen_cues(json, sizeof json, ""), &bad) == NULL);
+    assert(strcmp(bad, "cues must be an array of at most 16 objects") == 0);
+    assert(A.max <= tl_doc_size(0));
+
+    assert(parse("{\"cues\":{\"at\":1}}", &bad) == NULL);
+    assert(strcmp(bad, "cues must be an array of at most 16 objects") == 0);
+    assert(A.max <= tl_doc_size(0));
+
+    /* the order of the checks stays: fade before the cues' shape */
+    assert(parse(seventeen_cues(json, sizeof json, "\"fade\":\"x\","), &bad) == NULL);
+    assert(strcmp(bad, "fade must be a number from 0 to 3600") == 0);
+}
+
+static void no_memory_is_told_apart(void)
+{
+    const char *bad = NULL;
+    cJSON *j = cJSON_Parse("{\"cues\":[{\"at\":1}]}");
+    memset(&A, 0, sizeof A);
+    A.fail = true;
+    assert(tl_doc_from_json(j, &bad) == NULL && bad == tl_no_memory);
+    assert(strcmp(bad, "out of memory") == 0);
+    cJSON_Delete(j);
+    assert(parse("{\"cues\":[{\"at\":0}]}", &bad) == NULL && bad != tl_no_memory);
+    assert(strcmp(bad, "cue.at must be a number above 0 and at most 86400") == 0);
+}
+
 static int n_tests;
 #define T(f) do { f(); n_tests++; } while (0)
 
@@ -492,6 +601,10 @@ int main(void)
     T(returning_to_base_effect_after_another_restarts_it);
     T(next_wake_reaches_the_end_of_a_run_once_scene);
     T(test_validate);
+    T(doc_size_follows_the_cues);
+    T(two_cues_parse_into_the_room_of_two);
+    T(too_many_cues_size_nothing);
+    T(no_memory_is_told_apart);
     printf("test_timeline: %d tests ok\n", n_tests);
     return 0;
 }

@@ -2,6 +2,7 @@
 #include "timeline_json.h"
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 #define MSG_CUES  "cues must be an array of at most 16 objects"
 #define MSG_AT    "cue.at must be a number above 0 and at most 86400"
@@ -84,9 +85,12 @@ bool tl_json_has_timeline_keys(const cJSON *doc)
         || cJSON_GetObjectItem(doc, "fade");
 }
 
-const char *tl_from_json(const cJSON *doc, tl_doc_t *out)
+const char tl_no_memory[] = "out of memory";
+
+// Fills `out`, which has room for `cap` cues.
+static const char *from_json(const cJSON *doc, tl_doc_t *out, int cap)
 {
-    memset(out, 0, sizeof *out);
+    memset(out, 0, tl_doc_size(cap));
     const cJSON *v;
     if ((v = cJSON_GetObjectItem(doc, "fade"))) {
         if (!cJSON_IsNumber(v)) return MSG_FADE;
@@ -104,6 +108,7 @@ const char *tl_from_json(const cJSON *doc, tl_doc_t *out)
         const cJSON *c;
         cJSON_ArrayForEach(c, v) if (!cJSON_IsObject(c)) return MSG_CUES;
         cJSON_ArrayForEach(c, v) {
+            if (out->n_cues >= cap) return MSG_CUES;   // never past the room
             tl_look_t *l = &out->cues[out->n_cues];
             const cJSON *at = cJSON_GetObjectItem(c, "at");
             if (!cJSON_IsNumber(at)) return MSG_AT;
@@ -118,4 +123,18 @@ const char *tl_from_json(const cJSON *doc, tl_doc_t *out)
         }
     }
     return tl_validate(out);
+}
+
+tl_doc_t *tl_doc_from_json(const cJSON *doc, const char **bad)
+{
+    // Room for the cues the document has. A "cues" of the wrong shape sizes
+    // nothing: from_json refuses it in the order of its checks.
+    const cJSON *cues = cJSON_GetObjectItem(doc, "cues");
+    int n = cJSON_IsArray(cues) ? cJSON_GetArraySize(cues) : 0;
+    if (n > TL_MAX_CUES) n = 0;
+    tl_doc_t *tl = malloc(tl_doc_size(n));
+    if (!tl) { *bad = tl_no_memory; return NULL; }
+    *bad = from_json(doc, tl, n);
+    if (*bad) { free(tl); return NULL; }
+    return tl;
 }

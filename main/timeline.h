@@ -37,12 +37,18 @@ typedef struct {                 /* the start look or one cue; has_* false = kee
     uint8_t n_params; tl_param_t params[TL_MAX_PARAMS];
 } tl_look_t;
 
-typedef struct {
+typedef struct {                 /* allocated with tl_doc_size(n_cues): room for its own cues only */
     tl_look_t start;
-    uint8_t n_cues;
-    tl_look_t cues[TL_MAX_CUES];
     int32_t loop_ms;             /* 0 = run once */
+    uint8_t n_cues;
+    tl_look_t cues[];
 } tl_doc_t;
+
+/* Bytes of a document with n_cues cues (a look is about 760 bytes). */
+static inline size_t tl_doc_size(int n_cues)
+{
+    return sizeof(tl_doc_t) + (size_t)n_cues * sizeof(tl_look_t);
+}
 
 typedef struct { char name[TL_PARAM_NAME_CAP]; float value, target; } tl_param_out_t;
 typedef struct {

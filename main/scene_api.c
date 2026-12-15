@@ -58,6 +58,7 @@ static esp_err_t send_err_json(httpd_req_t *req, int status, const char *msg)
     httpd_resp_set_status(req, status == 400 ? "400 Bad Request" :
                                status == 404 ? "404 Not Found" :
                                status == 409 ? "409 Conflict" :
+                               status == 503 ? "503 Service Unavailable" :
                                status == 507 ? "507 Insufficient Storage" :
                                "500 Internal Server Error");
     httpd_resp_set_type(req, "application/json");
@@ -146,7 +147,7 @@ static const char *validate_fields(const cJSON *doc)
 static const char *validate_cue_fields(const cJSON *doc)
 {
     const cJSON *cues = cJSON_GetObjectItem(doc, "cues");
-    if (!cJSON_IsArray(cues)) return NULL;   // tl_from_json names the shape error
+    if (!cJSON_IsArray(cues)) return NULL;   // tl_doc_from_json names the shape error
     const cJSON *c;
     cJSON_ArrayForEach(c, cues) {
         if (!cJSON_IsObject(c)) continue;
@@ -157,15 +158,13 @@ static const char *validate_cue_fields(const cJSON *doc)
 }
 
 // The timeline rules (cues, loop, fade), only when the document has any of them.
+// tl_no_memory when the lamp could not check it (not the document's fault).
 static const char *validate_timeline(const cJSON *doc)
 {
     if (!tl_json_has_timeline_keys(doc)) return NULL;
     const char *bad = validate_cue_fields(doc);
     if (bad) return bad;
-    tl_doc_t *tl = malloc(sizeof *tl);   // ~12 KB: never on a task stack
-    if (!tl) return "out of memory";
-    bad = tl_from_json(doc, tl);
-    free(tl);
+    free(tl_doc_from_json(doc, &bad));   // on the heap: never on a task stack
     return bad;
 }
 
@@ -433,9 +432,14 @@ static int start_timed(const char *name, const cJSON *doc, const scene_run_opts_
                        scene_kind_t only, scene_run_info_t *info, const char **why)
 {
     if (!tl_json_has_timeline_keys(doc)) return only == SCENE_TIMED_ONLY ? 0 : -1;
-    tl_doc_t *tl = malloc(sizeof *tl);   // owned by the run from here
-    if (!tl) { *why = "out of memory"; return 500; }
-    if (tl_from_json(doc, tl) || !tl_is_timed(tl)) { free(tl); return only == SCENE_TIMED_ONLY ? 0 : -1; }
+    const char *bad;
+    tl_doc_t *tl = tl_doc_from_json(doc, &bad);   // owned by the run from here
+    if (!tl && bad == tl_no_memory && only != SCENE_PLAIN_ONLY && scene_run_active()) {
+        scene_run_stop();   // short of memory: the running run gives way, not the new one
+        tl = tl_doc_from_json(doc, &bad);
+    }
+    if (!tl && bad == tl_no_memory) { *why = "out of memory"; return 500; }
+    if (!tl || !tl_is_timed(tl)) { free(tl); return only == SCENE_TIMED_ONLY ? 0 : -1; }
     if (only == SCENE_PLAIN_ONLY) { free(tl); return 0; }
     scene_run_opts_t o = *opts;
     time_sync_status_t ts;
@@ -704,7 +708,7 @@ static esp_err_t scene_put_handler(httpd_req_t *req)
     if (!bad && !tl_json_has_timeline_keys(doc) && keep_stored_timeline(name, doc))
         { cJSON_Delete(doc); return send_err_json(req, 500, "could not read the stored scene"); }
     if (!bad) bad = validate_timeline(doc);
-    if (bad) { cJSON_Delete(doc); return send_err_json(req, 400, bad); }
+    if (bad) { cJSON_Delete(doc); return send_err_json(req, bad == tl_no_memory ? 503 : 400, bad); }
     drop_empty_timeline(doc);
     char *norm = cJSON_PrintUnformatted(doc);   // store normalised
     cJSON_Delete(doc);

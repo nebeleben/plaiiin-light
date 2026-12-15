@@ -49,8 +49,9 @@ static tl_doc_t *load(const char *name)
     if (scene_store_read(name, &json, NULL) != ESP_OK) return NULL;
     cJSON *doc = cJSON_Parse(json);
     free(json);
-    tl_doc_t *tl = doc ? malloc(sizeof *tl) : NULL;
-    if (tl && (tl_from_json(doc, tl) || !tl_is_timed(tl))) {
+    const char *bad;
+    tl_doc_t *tl = doc ? tl_doc_from_json(doc, &bad) : NULL;
+    if (tl && !tl_is_timed(tl)) {
         free(tl);
         tl = NULL;
     }
