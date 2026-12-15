@@ -19,9 +19,31 @@ CONFIG_COMPILER_OPTIMIZATION_SIZE=y
 CONFIG_BT_NIMBLE_ROLE_CENTRAL=n
 CONFIG_BT_NIMBLE_ROLE_OBSERVER=n
 CONFIG_ESP_WIFI_ENTERPRISE_SUPPORT=n
-# (Tried and rejected: CONFIG_LWIP_IPV6=n — nothing in the firmware speaks
-# IPv6, but the generated sdkconfig keeps it =y on this target for reasons
-# no `select` in the 5.5 Kconfig tree explains; ~30 KB left on the table.)
+
+# More of the same, 2026-12-15, when the slot was down to 1,888 bytes free.
+# Together these free about 59 KB (61,472 bytes free afterwards):
+# - IPv6. Nothing in the firmware speaks it and a lamp never takes an IPv6
+#   address (nobody calls esp_netif_create_ip6_linklocal), so the stack is
+#   idle code. LWIP_IPV6 alone does not switch off: the project still lists
+#   IDF's protocol_examples_common as a component (CMakeLists.txt), and its
+#   EXAMPLE_CONNECT_IPV6 (default y) selects LWIP_IPV6. Both go off here.
+# - MQTT over TLS and over websockets. plaiiin_mqtt.c only ever builds a
+#   plain "mqtt://host:port" address, so these transports cannot be reached.
+# - The plain TCP transport goes through esp-tls and so still links mbedTLS's
+#   TLS client, though no TLS connection is ever made. Its server side,
+#   renegotiation, session tickets and ALPN are dropped. A later feature that
+#   needs TLS on the C5 (mqtts, https) has to look at these four again.
+# - WPA3 for the lamp's own access point: wifi.c opens the onboarding AP as
+#   WPA2-PSK or open, never SAE. (WPA3 for joining a network is untouched.)
+CONFIG_EXAMPLE_CONNECT_IPV6=n
+CONFIG_LWIP_IPV6=n
+CONFIG_MQTT_TRANSPORT_SSL=n
+CONFIG_MQTT_TRANSPORT_WEBSOCKET=n
+CONFIG_MBEDTLS_TLS_CLIENT_ONLY=y
+CONFIG_MBEDTLS_SSL_RENEGOTIATION=n
+CONFIG_MBEDTLS_CLIENT_SSL_SESSION_TICKETS=n
+CONFIG_MBEDTLS_SSL_ALPN=n
+CONFIG_ESP_WIFI_SOFTAP_SAE_SUPPORT=n
 
 # Timed scenes: the player does not fit the C5's flash. Storing and checking
 # such scenes stays built in; GET /api reports "timedScenes": false.
