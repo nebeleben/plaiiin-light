@@ -696,6 +696,18 @@ static void end_run_of(const char *name)
         scene_run_user_change(SCENE_RUN_LOOK);
 }
 
+// "cues": [] without loop and fade is a plain document (the apps send it with
+// every plain scene): the key goes, no timeline rule applies to it, and the
+// timeline stored under that name is not kept.
+static bool plain_with_empty_cues(cJSON *doc)
+{
+    const cJSON *cues = cJSON_GetObjectItem(doc, "cues");
+    if (!cJSON_IsArray(cues) || cJSON_GetArraySize(cues) != 0) return false;
+    if (cJSON_GetObjectItem(doc, "loop") || cJSON_GetObjectItem(doc, "fade")) return false;
+    cJSON_DeleteItemFromObject(doc, "cues");
+    return true;
+}
+
 // "cues": [] stores nothing; without a loop a fade means nothing either.
 static void drop_empty_timeline(cJSON *doc)
 {
@@ -730,9 +742,10 @@ static esp_err_t scene_put_handler(httpd_req_t *req)
     // The plain fields first (their own messages), then the merge, then the
     // timeline rules on what will really be stored.
     const char *bad = validate_fields(doc);
-    if (!bad && !tl_json_has_timeline_keys(doc) && keep_stored_timeline(name, doc))
+    bool plain = !bad && plain_with_empty_cues(doc);
+    if (!bad && !plain && !tl_json_has_timeline_keys(doc) && keep_stored_timeline(name, doc))
         { cJSON_Delete(doc); return send_err_json(req, 500, "could not read the stored scene"); }
-    if (!bad) bad = validate_timeline(doc);
+    if (!bad && !plain) bad = validate_timeline(doc);
     if (bad) { cJSON_Delete(doc); return send_err_json(req, bad == tl_no_memory ? 503 : 400, bad); }
     drop_empty_timeline(doc);
     char *norm = cJSON_PrintUnformatted(doc);   // store normalised

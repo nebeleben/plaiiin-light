@@ -172,9 +172,10 @@ whether the lamp can play them is `timedScenes` in `GET /api`.
 - Times are kept to 0.1 s. At most 16 tunes (`params` entries) per look, 16
   cues, 4096 bytes per document (`scene too large` otherwise), 32 scenes.
 - A `PUT` whose document has none of `cues`, `loop`, `fade` replaces the other
-  fields and **keeps the stored timeline**. `"cues": []` without `loop`
-  removes the timeline (the lamp stores the document without `cues` and
-  `fade`).
+  fields and **keeps the stored timeline**. `"cues": []` without `loop` and
+  `fade` is a plain document: it removes the stored timeline, the lamp
+  stores it without `cues`, and no timeline rule applies to it (a plain
+  scene may have more than 16 `params` and long names, as before).
 - Refusals are `400` with the text in `error`, exactly one of:
   `cues must be an array of at most 16 objects`,
   `cue.at must be a number above 0 and at most 86400`, `cue times must rise`,

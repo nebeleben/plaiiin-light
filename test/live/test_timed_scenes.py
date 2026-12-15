@@ -199,6 +199,21 @@ def test_plain_scene_unchanged(scenes):
     assert len(scenes.get("tl-plain").json()["params"]) == 20
 
 
+def test_empty_cues_alone_is_a_plain_scene(scenes, effects):
+    """"cues": [] without loop and fade is a plain document (the apps send it
+    with every plain scene): no timeline rule applies to it, and a stored
+    timeline is removed."""
+    assert scenes.put("tl-plain-cues", _timed(*effects)).status_code == 200
+    r = scenes.put("tl-plain-cues", {"script": "x", "params": _many_tunes(17), "cues": []})
+    assert r.status_code == 200, r.text
+    assert scenes.get("tl-plain-cues").json() == {"script": "x", "params": _many_tunes(17)}
+    r = scenes.put("tl-plain-cues", {"script": "s" * 60, "cues": []})
+    assert r.status_code == 200, r.text
+    # a fade without a loop is still refused
+    r = scenes.put("tl-plain-cues", {"fade": 2, "cues": []})
+    assert _is_error(r, "fade on the scene needs loop and must end before the first cue"), r.text
+
+
 def _big(effect, size):
     """A compact document of 16 cues padded with tunes to exactly `size` bytes."""
     cues = [{"at": 10 * (i + 1), "script": effect, "params": {}} for i in range(16)]
