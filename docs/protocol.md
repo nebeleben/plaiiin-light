@@ -150,7 +150,7 @@ written with `PUT` is still honoured, for integrations that want a deliberate
 | PUT    | `/api/scenes/<name>`           | creator | The document (validated, overwrites; at most 4096 bytes). `507` at the cap. A timeline in the document is checked too (see below). |
 | DELETE | `/api/scenes/<name>`           | creator | — |
 | POST   | `/api/scenes/<name>/capture`   | creator | Snapshot the lamp's **current** state under `<name>`; returns `{status, name, scene}`. |
-| POST   | `/api/scenes/<name>/activate`  | user    | Apply it. Returns `{status, scene}`; `404` for a missing scene/script/image. |
+| POST   | `/api/scenes/<name>/activate`  | user    | Apply it. Optional body `{startAt, on}` (see [Starting a scene](#starting-a-scene-startat-on)). Returns `{status, scene, timed, clock, power}`; `404` for a missing scene/script/image. |
 
 **Timed scenes.** A scene may also carry a timeline: `cues` (0 to 16 objects),
 `loop` and `fade`. Storing and checking such documents is always built in;
@@ -219,10 +219,58 @@ nothing — no run, nothing saved, the current scene unchanged.
   nothing lights up; switched on, the lamp shows the look for the present
   position. A scene that sets `on` itself (in the start look or a cue) is
   ended by a manual power change.
+- **Reboot and power cut.** While a run plays the lamp keeps one record in
+  NVS — the scene's name and the brightness cap it was started with —
+  written once at the start and erased once when the run ends (no
+  positions). After a restart a loop plays on from position 0 on the lamp's
+  own timer and moves to the clock position as soon as the lamp has the
+  time; a lamp without time sync stays on its timer. A scene
+  that runs once does not start again: the lamp puts up its final look,
+  saves it and keeps the scene current. A safe boot starts nothing.
+- **Brightness limits.** The lamp's own limits (`/api/limits`) apply as
+  always. A run started with an AI key that has a brightness cap
+  (`maxBrightness`) never sets a brightness above that cap — not at a cue,
+  not in a glide, not in the look it saves, and not after a restart.
 
 `GET /api/debug/writes` (admin, lamps with `timedScenes`) answers
 `{"nvs": <count>, "files": <count>}`: NVS and file writes since boot, for
 tests that check a run writes nothing.
+
+#### Starting a scene (`startAt`, `on`)
+
+`POST /api/scenes/<name>/activate` takes an optional JSON body
+`{"startAt": <unix time in ms>, "on": true}`; both fields are optional and
+work for plain and timed scenes. Without a body the scene starts at once.
+
+- `startAt` ahead: the lamp keeps its present look until then and reports
+  `"timeline": {"pos": 0, ..., "waiting": true}` (a plain scene reports
+  `len` 0), then starts — a plain scene is then activated exactly as without
+  a body. A manual change while it waits cancels the start (power does not,
+  unless the scene sets `on`). More than 60 s ahead is refused (checked when
+  the lamp has the time).
+- `startAt` behind: a timed scene enters at the position that follows from
+  it, without showing its start look first; past the end of a scene that
+  runs once it shows (and saves) the final look. A plain scene applies at
+  once.
+- Positions: a scene that runs once is at `now - startAt` (or `now -` the
+  request when there is no `startAt`); a loop is at `unix time mod loop` and
+  needs no `startAt` (it still waits for one that is ahead). A loop started
+  without the time moves to the clock position when the clock arrives.
+- Without the time (`GET /api/ntp` not synced, or a lamp without
+  `timedScenes`) `startAt` is ignored and the scene starts at once.
+- `"on": true` switches the lamp on at the start, once the look is in place;
+  the switch is saved and published to MQTT but not sent to the swarm on its
+  own. It is ignored when the scene sets `on` itself.
+
+The answer is `{"status":"ok","scene":"<name>","timed":true|false,
+"clock":true|false,"power":"scene"|"on"|"kept"}`: `timed` — a timed run was
+started; `clock` — the lamp had the time (false: it started on arrival);
+`power` — `scene` the scene sets power itself, `on` switched on because the
+body asked, `kept` left as it was. A client that gets no `power` field
+(older firmware) sends power itself. A bad body is `400` with exactly one of
+`body must be a JSON object`, `startAt must be a time in milliseconds`,
+`startAt is more than a minute ahead`, `on must be true or false`, and
+nothing is applied.
 
 Activation applies the fields in the order the lamp needs — content
 (script/image/mode), params, brightness, power (only when the scene sets

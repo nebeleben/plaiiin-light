@@ -26,7 +26,7 @@
 //   PUT    /api/scenes/<name>          creator  save an explicit document
 //   DELETE /api/scenes/<name>          creator
 //   POST   /api/scenes/<name>/capture  creator  snapshot the CURRENT state under <name>
-//   POST   /api/scenes/<name>/activate user     apply it
+//   POST   /api/scenes/<name>/activate user     apply it; optional body {"startAt","on"}
 #include "scene_api.h"
 #include "scene_store.h"
 #include "scene_order.h"
@@ -41,6 +41,7 @@
 #include "swarm.h"
 #include "timeline_json.h"
 #include "scene_run.h"
+#include "time_sync.h"
 #include "cJSON.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
@@ -243,8 +244,10 @@ static int show_image(const char *name, const char **why)
     return 0;
 }
 
-// Returns 0 on success, else an HTTP status with *why set.
-static int apply_scene(const cJSON *doc, const char **why)
+// Returns 0 on success, else an HTTP status with *why set. cap: the highest
+// brightness it may set (an AI key's cap; on the httpd task light_api clamps
+// as well). on: switch the lamp on with the scene unless it sets power itself.
+static int apply_scene(const cJSON *doc, uint8_t cap, bool want_on, const char **why)
 {
     const cJSON *script = cJSON_GetObjectItem(doc, "script");
     const cJSON *image  = cJSON_GetObjectItem(doc, "image");
@@ -275,14 +278,16 @@ static int apply_scene(const cJSON *doc, const char **why)
     // 3. Brightness before power so the fade-in lands at the target level.
     if (cJSON_IsNumber(bright)) {
         double v = bright->valuedouble;
-        if (v < 0) v = 0; else if (v > 255) v = 255;
+        if (v < 0) v = 0; else if (v > cap) v = cap;
         light_api_apply_brightness((uint8_t)v);
     }
 
     // 4. Power, only when the scene sets it explicitly (API-written scenes;
     //    the apps and capture leave it out). Content is ready; power-on's
     //    resume is idempotent.
+    //    The activation's "on": true goes here too, not mirrored to the swarm.
     if (cJSON_IsBool(on)) light_api_apply_power(cJSON_IsTrue(on));
+    else if (want_on) light_api_apply_power_unmirrored(true);
 
     // 5. Colour last: a solid paint needs power on; in js/frame it sets the
     //    base colour the content tints from.
@@ -398,42 +403,94 @@ bool scene_api_exists(const char *name)
     return true;
 }
 
+static uint8_t cap_of(const scene_run_opts_t *opts)
+{
+    return opts->brightness_cap >= 0 && opts->brightness_cap < 255 ? (uint8_t)opts->brightness_cap : 255;
+}
+
 #ifdef CONFIG_PLAIIIN_TIMED_SCENES
 // A timed document goes to the player; -1 = not timed, apply it as a plain scene.
-static int start_timed(const char *name, const cJSON *doc, const char **why)
+static int start_timed(const char *name, const cJSON *doc, const scene_run_opts_t *opts,
+                       scene_run_info_t *info, const char **why)
 {
     if (!tl_json_has_timeline_keys(doc)) return -1;
     tl_doc_t *tl = malloc(sizeof *tl);   // owned by the run from here
     if (!tl) { *why = "out of memory"; return 500; }
     if (tl_from_json(doc, tl) || !tl_is_timed(tl)) { free(tl); return -1; }
-    scene_run_opts_t opts = { .start_at_ms = 0, .has_start_at = false, .on = false, .brightness_cap = -1 };
-    scene_run_info_t info;
-    return scene_run_start(name, tl, &opts, &info, why);
+    return scene_run_start(name, tl, opts, info, why);
+}
+
+static bool has_clock(void)
+{
+    time_sync_status_t ts;
+    time_sync_get_status(&ts);
+    return ts.synced;
 }
 #endif
 
-int scene_api_activate(const char *name, const char **why)
+// The scene is the current one now, and the swarm hears of it.
+static void announce(const char *name)
+{
+    cur_set(name);
+    swarm_notify_scene(name);
+    ESP_LOGI(TAG, "activated scene '%s'", name);
+}
+
+// A plain scene now: applied, current, announced.
+static int activate_plain(const char *name, const cJSON *doc, uint8_t cap, bool on, const char **why)
+{
+    scene_run_stop();   // a plain scene takes over
+    int st = apply_scene(doc, cap, on, why);
+    if (st == 0) announce(name);
+    return st;
+}
+
+// opts: the HTTP body's startAt and "on" and the request's brightness cap;
+// info: the answer's timed, clock and power.
+static int activate(const char *name, const scene_run_opts_t *opts, scene_run_info_t *info, const char **why)
 {
     char *json = NULL;
     if (scene_store_read(name, &json, NULL) != ESP_OK) { *why = "no such scene"; return 404; }
     cJSON *doc = cJSON_Parse(json);
     free(json);
     if (!doc) { *why = "scene is corrupt"; return 500; }
+    bool sets_power = cJSON_IsBool(cJSON_GetObjectItem(doc, "on"));
+    *info = (scene_run_info_t){ false, false, sets_power ? "scene" : opts->on ? "on" : "kept" };
     int st = -1;
 #ifdef CONFIG_PLAIIIN_TIMED_SCENES
-    st = start_timed(name, doc, why);   // ends a running one itself; refused: nothing changes
+    st = start_timed(name, doc, opts, info, why);   // ends a running one itself; refused: nothing changes
+    if (st == 0) announce(name);
+    if (st < 0) info->clock = has_clock();
+    // A plain scene whose start is ahead: the player activates it then.
+    if (st < 0 && info->clock && scene_run_wait_plain(name, opts, sets_power)) st = 0;
 #endif
-    if (st < 0) {
-        scene_run_stop();   // a plain scene takes over
-        st = apply_scene(doc, why);
-    }
+    if (st < 0) st = activate_plain(name, doc, cap_of(opts), opts->on, why);
     cJSON_Delete(doc);
-    if (st) return st;
-    cur_set(name);
-    swarm_notify_scene(name);
-    ESP_LOGI(TAG, "activated scene '%s'", name);
-    return 0;
+    return st;
 }
+
+int scene_api_activate(const char *name, const char **why)
+{
+    scene_run_opts_t opts = { .start_at_ms = 0, .has_start_at = false, .on = false, .brightness_cap = -1 };
+    scene_run_info_t info;
+    return activate(name, &opts, &info, why);
+}
+
+#ifdef CONFIG_PLAIIIN_TIMED_SCENES
+void scene_api_activate_later(const char *name, uint8_t cap, bool on)
+{
+    const char *why = "failed";
+    char *json = NULL;
+    cJSON *doc = NULL;
+    if (scene_store_read(name, &json, NULL) == ESP_OK) {
+        doc = cJSON_Parse(json);
+        free(json);
+    }
+    int st = doc ? activate_plain(name, doc, cap, on, &why) : 404;
+    cJSON_Delete(doc);
+    if (st) ESP_LOGW(TAG, "scene '%s' not activated at its start: %s", name, doc ? why : "no such scene");
+}
+#endif
 
 // ---------- next scene (single-button control) ------------------------------
 
@@ -642,6 +699,34 @@ static esp_err_t scene_delete_handler(httpd_req_t *req)
     return ESP_OK;
 }
 
+// The activation body {"startAt": <unix ms>, "on": true}, both optional; no
+// body = neither. NULL, or the 400 text. startAt is checked against the clock
+// only when the lamp has it (without it startAt is ignored).
+static const char *activate_body(httpd_req_t *req, scene_run_opts_t *o)
+{
+    *o = (scene_run_opts_t){ .start_at_ms = 0, .has_start_at = false, .on = false, .brightness_cap = -1 };
+    if (req->content_len == 0) return NULL;
+    char *body = recv_body(req, 256);
+    cJSON *j = body ? cJSON_Parse(body) : NULL;
+    free(body);
+    const char *bad = cJSON_IsObject(j) ? NULL : "body must be a JSON object";
+    const cJSON *at = bad ? NULL : cJSON_GetObjectItem(j, "startAt");
+    const cJSON *on = bad ? NULL : cJSON_GetObjectItem(j, "on");
+    if (at && (!cJSON_IsNumber(at) || at->valuedouble < 0 || at->valuedouble > 1e15)) {
+        bad = "startAt must be a time in milliseconds";
+    } else if (at) {
+        o->start_at_ms = (int64_t)at->valuedouble;
+        o->has_start_at = true;
+        time_sync_status_t ts;
+        time_sync_get_status(&ts);
+        if (ts.synced && o->start_at_ms > ts.now_ms + 60000) bad = "startAt is more than a minute ahead";
+    }
+    if (!bad && on && !cJSON_IsBool(on)) bad = "on must be true or false";
+    if (!bad && on) o->on = cJSON_IsTrue(on);
+    cJSON_Delete(j);
+    return bad;
+}
+
 // POST /api/scenes/<name>/capture | /activate
 static esp_err_t scene_post_handler(httpd_req_t *req)
 {
@@ -671,11 +756,20 @@ static esp_err_t scene_post_handler(httpd_req_t *req)
 
     if (strcmp(action, "activate") == 0) {
         if (pairing_http_check(req, PL_ROLE_USER) != ESP_OK) return ESP_FAIL;
-        const char *why = "failed";
-        int st = scene_api_activate(name, &why);
+        scene_run_opts_t opts;
+        const char *why = activate_body(req, &opts);
+        if (why) return send_err_json(req, 400, why);
+        // An AI key's brightness cap in force for this request (httpd task only).
+        uint8_t cap = pairing_clamp_brightness(255);
+        opts.brightness_cap = cap < 255 ? cap : -1;
+        scene_run_info_t info;
+        why = "failed";
+        int st = activate(name, &opts, &info, &why);
         if (st) return send_err_json(req, st, why);
-        char body[80];
-        snprintf(body, sizeof(body), "{\"status\":\"ok\",\"scene\":\"%s\"}", name);
+        char body[128];
+        snprintf(body, sizeof(body),
+                 "{\"status\":\"ok\",\"scene\":\"%s\",\"timed\":%s,\"clock\":%s,\"power\":\"%s\"}",
+                 name, info.timed ? "true" : "false", info.clock ? "true" : "false", info.power);
         httpd_resp_set_type(req, "application/json");
         httpd_resp_sendstr(req, body);
         return ESP_OK;

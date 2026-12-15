@@ -19,6 +19,9 @@ esp_err_t light_api_register(httpd_handle_t server);
 // They take care of persistent-mode awareness (e.g. /api/color in js mode
 // only updates baseColor, never the framebuffer) and NVS persistence.
 void light_api_apply_power(bool on);
+/// As apply_power, but not mirrored to the swarm: an activation's "on": true
+/// (the scene itself is what the swarm hears about).
+void light_api_apply_power_unmirrored(bool on);
 void light_api_apply_color_solid(uint8_t r, uint8_t g, uint8_t b);
 /// Set global LED brightness (0-255) and publish the new state to MQTT.
 void light_api_apply_brightness(uint8_t value);

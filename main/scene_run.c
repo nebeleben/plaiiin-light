@@ -7,6 +7,11 @@
 // saved as the lamp's lasting state only at the start (the start look) and
 // when the run ends (the look the lamp shows then).
 //
+// A start ahead (startAt) is waited for on the same task: the lamp keeps its
+// look until then, and a plain scene's wait ends in a normal, loud activation
+// (scene_api_activate_later), made outside the lock. The run record and the
+// resume at boot are in scene_run_boot.c.
+//
 // Locking: s_lock guards the run and everything the player puts up. A step
 // holds it from working out the look to the last LED write and releases it
 // before MQTT is published (the MQTT task may itself be waiting in
@@ -47,8 +52,9 @@
 
 static const char *TAG = "scene_run";
 
-// Measured: at most 2228 bytes used (effect, tune, mode and power cues, saves
-// at a run's end); the rest is margin.
+// Measured: at most 2396 bytes used (effect, tune, mode and power cues, saves
+// at a run's end, a waiting plain scene activated with an effect and "on",
+// the resume at boot); the rest is margin.
 #define TASK_STACK      3584
 #define TASK_PRIORITY   4
 #define CLOCK_SLACK_MS  50      // a running effect's clock this far off is set again
@@ -72,9 +78,17 @@ static SemaphoreHandle_t s_started;      // given by the player after a new run'
 static bool s_first;                     // a new run's first step is due
 static volatile bool s_active;
 static char s_name[SCENE_MAX_NAME + 1];
-static tl_doc_t *s_doc;                  // owned by the run
-static bool s_clock;                     // positions from the wall clock (a loop, lamp has the time)
-static int64_t s_start_ms;               // lamp timer at the start (without the clock)
+static tl_doc_t *s_doc;                  // owned by the run (NULL for a plain scene's wait)
+static bool s_wall;                      // positions from the wall clock (the lamp has the time)
+static int64_t s_start_ms;               // the start: unix ms (s_wall) or lamp timer
+static bool s_begun;                     // the start is reached and the start look saved
+static bool s_resume;                    // resumed at boot: the start look is not saved again
+static bool s_recorded;                  // the run record is in NVS
+static bool s_plain, s_plain_power;      // waiting for a plain scene's startAt; it sets power
+static bool s_on;                        // switch the lamp on at the start ("on": true)
+static bool s_wait_lit;                  // the lamp was on at the last step while waiting
+static uint8_t s_cap = 255;              // brightness cap of the run (255 = none)
+static int64_t s_clock_checked_ms;       // a loop without the clock last looked for it
 // The run's working state: allocated with the run and freed when it ends, so
 // the player holds this memory only while a run plays.
 typedef struct {
@@ -97,10 +111,27 @@ static int64_t wall_ms(void)
     return (int64_t)tv.tv_sec * 1000 + tv.tv_usec / 1000;
 }
 
+static bool has_clock(void)
+{
+    time_sync_status_t ts;
+    time_sync_get_status(&ts);
+    return ts.synced;
+}
+
+// ms until the start; > 0 while waiting for startAt.
+static int64_t until_start(void)
+{
+    return s_begun ? 0 : s_start_ms - (s_wall ? wall_ms() : timer_ms());
+}
+
+// Run-once: now - start. Loop: unix time mod loop with the clock, else now - start.
 static tl_pos_t position(void)
 {
-    return s_clock ? tl_position(s_doc, true, wall_ms(), 0)
-                   : tl_position(s_doc, false, timer_ms(), s_start_ms);
+    if (until_start() > 0) return (tl_pos_t){ 0, true, false };
+    tl_pos_t p = s_wall ? tl_position(s_doc, true, wall_ms(), s_start_ms)
+                        : tl_position(s_doc, false, timer_ms(), s_start_ms);
+    p.waiting = false;   // begun: a clock stepped back a little does not wait again
+    return p;
 }
 
 // Seed of an effect started by the timeline: from the scene and the cue that
@@ -186,19 +217,23 @@ static void save_look(const tl_look_t *l)
         config_store_set_str(CONFIG_KEY_LAMP_MODE, "api");
     }
     if (l->has_color) light_api_persist_color(l->color[0], l->color[1], l->color[2]);
-    if (l->has_brightness) led_control_save_brightness(l->brightness);
+    if (l->has_brightness) led_control_save_brightness(l->brightness < s_cap ? l->brightness : s_cap);
     if (l->has_on) light_api_persist_power(l->on);
 }
 
-// Under s_lock: the run is over; the look the lamp shows stays and is saved.
+// Under s_lock: the run (or a plain scene's wait) is over; the look the lamp
+// shows stays and is saved, the run record goes.
 static void end_run(void)
 {
-    save_look(&s_run->ap.look);
+    if (s_run) save_look(&s_run->ap.look);
+    if (s_recorded) scene_run_record_clear();
+    s_recorded = false;
     light_api_set_live_mode(NULL);
     free(s_doc);
     s_doc = NULL;
     free(s_run);
     s_run = NULL;
+    s_plain = false;
     s_active = false;
 }
 
@@ -248,11 +283,31 @@ static bool shows_colour(bool lit)
     return strcmp(mode, "api") == 0 && ws_server_get_mode() != LAMP_MODE_STREAM;
 }
 
-// Switched on while the look keeps the content: what showed comes back, the
-// way a plain power-on brings it back, without its writes and announcements.
-static void resume_content(void)
+// The lamp's own effect or frame back after a power-on, the way a plain
+// power-on brings it back, without its writes and announcements. False in
+// api mode, which has only a colour to show.
+static bool resume_own_content(void)
 {
     char mode[16];
+    light_api_get_persistent_mode(mode, sizeof(mode));
+    if (ws_server_get_mode() == LAMP_MODE_STREAM) return true;
+    if (strcmp(mode, "js") == 0) {
+        char name[TL_NAME_CAP] = {0};
+        config_get_str_or(CONFIG_KEY_CURRENT_JS, name, sizeof(name), "");
+        if (name[0] && !effect_running(name))
+            js_api_start_at(name, 0, esp_log_timestamp() & 0xFFFFFFu, NULL);
+        return true;
+    }
+    if (strcmp(mode, "frame") == 0) {
+        frame_store_display();
+        return true;
+    }
+    return false;
+}
+
+// Switched on while the look keeps the content: what showed comes back.
+static void resume_content(void)
+{
     switch (s_run->ap.look.content) {
     case TL_SCRIPT:   // put up by an earlier cue: again on its clock, with its tunes
         if (!effect_running(s_run->ap.look.script)) {
@@ -267,18 +322,8 @@ static void resume_content(void)
         paint_solid();
         break;
     default:          // the lamp's own content
-        light_api_get_persistent_mode(mode, sizeof(mode));
-        if (ws_server_get_mode() == LAMP_MODE_STREAM) break;
-        if (strcmp(mode, "js") == 0) {
-            char name[TL_NAME_CAP] = {0};
-            config_get_str_or(CONFIG_KEY_CURRENT_JS, name, sizeof(name), "");
-            if (name[0] && !effect_running(name))
-                js_api_start_at(name, 0, esp_log_timestamp() & 0xFFFFFFu, NULL);
-        } else if (strcmp(mode, "frame") == 0) {
-            frame_store_display();
-        } else if (s_run->ap.look.has_color) {
+        if (!resume_own_content() && s_run->ap.look.has_color)
             paint_solid();   // the run's colour (the lamp may have changed it while dark)
-        }
         break;
     }
     s_run->ap.content_up = true;
@@ -371,6 +416,7 @@ static bool step(int64_t pos_ms)
 {
     tl_state_t *st = &s_run->st;
     tl_eval(s_doc, s_doc->loop_ms ? NULL : &s_run->base, pos_ms, st);
+    if (st->brightness > s_cap) st->brightness = s_cap;   // the AI key's cap of the activation
     bool cut = false, changed = false;
 
     if (st->has_on && (!s_run->ap.look.has_on || s_run->ap.look.on != st->on)) {
@@ -415,12 +461,61 @@ static bool step(int64_t pos_ms)
     return publish;
 }
 
+static void capture_base(void);
+
+// Under s_lock: true while the start is ahead. The lamp keeps its own look
+// and power works on it as without a run (quietly: power-on brings the
+// lamp's own content back). *next_ms aims at the start, at most a second.
+static bool waiting(int32_t *next_ms)
+{
+    int64_t left = until_start();
+    if (left <= 0) return false;
+    bool lit = led_control_is_on();
+    if (lit && !s_wait_lit) resume_own_content();
+    s_wait_lit = lit;
+    *next_ms = (int32_t)(left > MAX_WAIT_MS ? MAX_WAIT_MS : left);
+    return true;
+}
+
+// Under s_lock: a loop started without the clock moves to the clock position
+// once the clock is there (looked for at most once a second).
+static void follow_clock(void)
+{
+    if (s_wall || s_doc->loop_ms == 0 || timer_ms() - s_clock_checked_ms < MAX_WAIT_MS) return;
+    s_clock_checked_ms = timer_ms();
+    if (!has_clock()) return;
+    s_wall = true;
+    s_start_ms = wall_ms();
+    ESP_LOGI(TAG, "'%s' follows the clock now", s_name);
+}
+
+// Under s_lock, at the start: the start look becomes the lamp's lasting state
+// (not again on a resume) and a run-once scene notes what the lamp shows.
+static void begin(void)
+{
+    if (!s_resume) {
+        if (s_doc->loop_ms == 0) capture_base();
+        save_look(&s_doc->start);
+    }
+    s_run->ap.lit = led_control_is_on();
+    s_begun = true;
+}
+
 // Under s_lock: a step at the present position; ends a run-once scene at its
 // end. *next_ms: when to step again.
 static bool run_step(int32_t *next_ms)
 {
+    follow_clock();
+    if (!s_begun) begin();
     tl_pos_t p = position();
     bool publish = step(p.pos_ms);
+    if (s_on) {   // "on": true, once the look is in place; announced to no one but MQTT
+        s_on = false;
+        if (!led_control_is_on()) led_control_power(true);
+        light_api_persist_power(true);
+        step(p.pos_ms);   // the content goes up now that the lamp is lit
+        publish = true;
+    }
     if (p.ended) {
         end_run();
         scene_api_set_current(s_name);   // stays current under the signature rule
@@ -446,11 +541,22 @@ static void player_task(void *arg)
     (void)arg;
     for (;;) {
         TickType_t wait = portMAX_DELAY;
-        bool publish = false;
+        bool publish = false, plain = false, on = false;
+        char name[SCENE_MAX_NAME + 1];
+        uint8_t cap = 255;
         xSemaphoreTake(s_lock, portMAX_DELAY);
         if (s_active) {
             int32_t next = 0;
-            publish = run_step(&next);
+            if (waiting(&next)) {
+            } else if (s_plain) {   // its start: activated below, outside the lock
+                memcpy(name, s_name, sizeof(name));
+                cap = s_cap;
+                on = s_on;
+                end_run();
+                plain = true;
+            } else {
+                publish = run_step(&next);
+            }
             if (s_active) {
                 wait = pdMS_TO_TICKS(next);
                 if (wait == 0) wait = 1;
@@ -461,6 +567,9 @@ static void player_task(void *arg)
             xSemaphoreGive(s_started);
         }
         xSemaphoreGive(s_lock);
+        // A plain scene is applied the loud way (saved, announced) as when
+        // activated at once; its setters end nothing, no run is active.
+        if (plain) scene_api_activate_later(name, cap, on);
         if (publish) mqtt_client_publish_state();
         ulTaskNotifyTake(pdTRUE, wait);
     }
@@ -509,47 +618,96 @@ void scene_run_init(void)
     }
 }
 
-int scene_run_start(const char *name, tl_doc_t *doc, const scene_run_opts_t *opts,
-                    scene_run_info_t *info, const char **why)
+static uint8_t cap_of(const scene_run_opts_t *opts)
 {
-    (void)opts;   // startAt, "on" and the brightness cap are not played yet
+    return opts->brightness_cap >= 0 && opts->brightness_cap < 255 ? (uint8_t)opts->brightness_cap : 255;
+}
+
+// Takes doc. wall: positions from the clock; start: unix ms (wall) or lamp
+// timer. resume: at boot, nothing is saved or recorded again.
+static int begin_run(const char *name, tl_doc_t *doc, bool wall, int64_t start, uint8_t cap,
+                     bool on, bool resume, const char **why)
+{
     if (!s_lock || !s_task) { free(doc); *why = "player not running"; return 500; }
     // The start look's content must be on the lamp, as for a plain scene (a
     // cue's missing content is skipped while playing). Refused: nothing starts.
     int st = check_content(&doc->start, why);
     if (st) { free(doc); return st; }
-    time_sync_status_t ts;
-    time_sync_get_status(&ts);
-    info->clock = doc->loop_ms > 0 && ts.synced;
-    info->power = tl_sets_power(doc) ? "scene" : "kept";
-    bool loop = doc->loop_ms > 0;
     run_state_t *run = calloc(1, sizeof(*run));   // freed with the run
     if (!run) { free(doc); *why = "out of memory"; return 500; }
+    bool loop = doc->loop_ms > 0;
 
     xSemaphoreTake(s_lock, portMAX_DELAY);
     if (s_active) end_run();
     snprintf(s_name, sizeof(s_name), "%s", name);
     s_doc = doc;
     s_run = run;
-    s_clock = info->clock;
-    s_start_ms = timer_ms();
-    if (doc->loop_ms == 0) capture_base();
-    s_run->ap.lit = led_control_is_on();
+    s_wall = wall;
+    s_start_ms = start;
+    s_cap = cap;
+    s_on = on;
+    s_resume = resume;
+    s_begun = false;
+    s_wait_lit = led_control_is_on();
+    s_clock_checked_ms = timer_ms();
     s_missing[0] = 0;
-    save_look(&doc->start);
+    if (!resume) scene_run_record_save(name, cap);   // one write; end_run erases it
+    s_recorded = true;
     s_active = true;
     s_first = true;
     xSemaphoreTake(s_started, 0);   // nothing stale from an earlier start
     xSemaphoreGive(s_lock);
-    ESP_LOGI(TAG, "playing '%s' (%s, %s)", name, info->clock ? "clock" : "own timer",
-             loop ? "loop" : "once");
+    ESP_LOGI(TAG, "playing '%s' (%s, %s)", name, wall ? "clock" : "own timer", loop ? "loop" : "once");
 
     // The player puts the look for the entry position up directly (entering
     // mid-timeline never shows the start look first), on its own stack; the
-    // caller answers once it is up.
+    // caller answers once it is up (or once the run waits for its start).
     xTaskNotifyGive(s_task);
     xSemaphoreTake(s_started, pdMS_TO_TICKS(2000));
     return 0;
+}
+
+int scene_run_start(const char *name, tl_doc_t *doc, const scene_run_opts_t *opts,
+                    scene_run_info_t *info, const char **why)
+{
+    bool clock = has_clock();
+    bool sets_power = tl_sets_power(doc);
+    info->timed = true;
+    info->clock = clock;
+    info->power = sets_power ? "scene" : opts->on ? "on" : "kept";
+    // With the clock the start is startAt (or now) on the clock; without it
+    // startAt is ignored and the run counts from now on the lamp's timer.
+    int64_t start = !clock ? timer_ms() : opts->has_start_at ? opts->start_at_ms : wall_ms();
+    return begin_run(name, doc, clock, start, cap_of(opts), opts->on && !sets_power, false, why);
+}
+
+int scene_run_resume(const char *name, tl_doc_t *doc, uint8_t cap, const char **why)
+{
+    // A loop plays on from 0 and moves to the clock position once the clock
+    // is there; a scene that runs once starts at its end (its final look).
+    int64_t start = timer_ms() - (doc->loop_ms ? 0 : tl_length_ms(doc));
+    return begin_run(name, doc, false, start, cap, false, true, why);
+}
+
+bool scene_run_wait_plain(const char *name, const scene_run_opts_t *opts, bool sets_power)
+{
+    if (!s_lock || !s_task || !opts->has_start_at || opts->start_at_ms <= wall_ms()) return false;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    if (s_active) end_run();
+    snprintf(s_name, sizeof(s_name), "%s", name);
+    s_plain = true;
+    s_plain_power = sets_power;
+    s_wall = true;
+    s_start_ms = opts->start_at_ms;
+    s_cap = cap_of(opts);
+    s_on = opts->on && !sets_power;
+    s_begun = false;
+    s_wait_lit = led_control_is_on();
+    s_active = true;
+    xSemaphoreGive(s_lock);
+    ESP_LOGI(TAG, "'%s' waits for its start", name);
+    xTaskNotifyGive(s_task);
+    return true;
 }
 
 void scene_run_stop(void)
@@ -564,10 +722,11 @@ void scene_run_user_change(scene_run_change_t what)
 {
     if (!s_active) return;
     xSemaphoreTake(s_lock, portMAX_DELAY);
-    if (s_active && (what == SCENE_RUN_LOOK || tl_sets_power(s_doc))) {
+    if (s_active && (what == SCENE_RUN_LOOK || (s_plain ? s_plain_power : tl_sets_power(s_doc)))) {
         ESP_LOGI(TAG, "'%s' ended by a manual change", s_name);
+        bool plain = s_plain;
         end_run();
-        scene_api_set_current(NULL);
+        if (!plain) scene_api_set_current(NULL);   // a plain scene's wait was never current
     }
     xSemaphoreGive(s_lock);
 }
@@ -592,7 +751,9 @@ bool scene_run_status(scene_run_status_t *out)
     if (!s_active) return false;
     xSemaphoreTake(s_lock, portMAX_DELAY);
     bool ok = s_active;
-    if (ok) {
+    if (ok && s_plain) {   // a plain scene waiting for its start
+        *out = (scene_run_status_t){ 0, 0, false, true };
+    } else if (ok) {
         tl_pos_t p = position();
         out->pos_ms = (int32_t)p.pos_ms;
         out->len_ms = tl_length_ms(s_doc);

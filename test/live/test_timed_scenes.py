@@ -10,6 +10,7 @@ when a test fails (deleting the running scene ends its run). The playing tests
 put the lamp's power, colour, brightness, effect and the first effect's tunes
 back at the end.
 """
+import contextlib
 import json
 import os
 import time
@@ -609,3 +610,284 @@ def test_cues_stay_on_time_across_effect_switches(lamp, scenes, kept):
     assert all(e in seen for e in four), f"effects not seen: {seen}"
     assert all(v <= 1.0 for v in late.values()), (seen, late, gap)
     assert ended is not None and ended <= 6.5, ended
+
+
+# ---------- start time, power request, limits -------------------------------
+
+
+def _clock(lamp):
+    """True when the lamp has the time (needs NTP_SERVER set for the run)."""
+    return bool(os.environ.get("NTP_SERVER")) and bool(lamp.get("/api/ntp").json().get("synced"))
+
+
+def _need_clock(lamp):
+    if not _clock(lamp):
+        pytest.skip("the lamp has no time (set NTP_SERVER)")
+
+
+def _lamp_now(lamp):
+    """(lamp clock in ms, this computer's time) at the same moment, taken at
+    the end of the round trip with half of it added to the lamp's answer."""
+    t0 = time.time()
+    now = lamp.get("/api/ntp").json()["now"]
+    t1 = time.time()
+    return now + (t1 - t0) / 2 * 1000, t1
+
+
+def _start(lamp, name, body=None, token=None):
+    r = lamp.post(f"/api/scenes/{name}/activate", token=token, json=body)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def _timed_watch(lamp, until, every=0.15):
+    """[(this computer's time mid request, state)] until time.time() >= until."""
+    out = []
+    while time.time() < until:
+        t0 = time.time()
+        s = _state(lamp)
+        out.append(((t0 + time.time()) / 2, s))
+        time.sleep(every)
+    return out
+
+
+def test_activate_answer_fields(lamp, scenes, effects, kept):
+    a, _ = effects
+    assert scenes.put("tl-ans-plain", {"brightness": 90}).status_code == 200
+    assert scenes.put("tl-ans-timed", {"script": a, "loop": 6, "cues": [{"at": 3, "brightness": 80}]}).status_code == 200
+    assert scenes.put("tl-ans-power", {"script": a, "loop": 6, "cues": [{"at": 3, "on": True}]}).status_code == 200
+    clock = bool(lamp.get("/api/ntp").json().get("synced"))
+    assert _start(lamp, "tl-ans-plain") == {"status": "ok", "scene": "tl-ans-plain", "timed": False,
+                                            "clock": clock, "power": "kept"}
+    assert _start(lamp, "tl-ans-timed") == {"status": "ok", "scene": "tl-ans-timed", "timed": True,
+                                            "clock": clock, "power": "kept"}
+    for name, timed in (("tl-ans-timed", True), ("tl-ans-plain", False)):
+        assert lamp.post("/api/power", json={"on": False}).status_code == 200
+        got = _start(lamp, name, {"on": True})
+        assert got["power"] == "on" and got["timed"] is timed, got
+        assert _state(lamp)["on"] is True, name
+    got = _start(lamp, "tl-ans-power", {"on": True})
+    assert got["power"] == "scene" and got["timed"] is True, got
+
+
+def _raw_activate(lamp, name, text):
+    return requests.post(f"{lamp.base}/api/scenes/{name}/activate", data=text.encode(),
+                         headers={"Authorization": f"Bearer {lamp.admin_token}",
+                                  "Content-Type": "application/json"},
+                         timeout=TIMEOUT)
+
+
+def test_activate_body_errors(lamp, scenes, kept):
+    assert lamp.post("/api/brightness", json={"brightness": 40}).status_code == 200
+    assert scenes.put("tl-body", {"brightness": 91}).status_code == 200
+    bad = [("[1]", "body must be a JSON object"),
+           ("{", "body must be a JSON object"),
+           ('{"startAt": "soon"}', "startAt must be a time in milliseconds"),
+           ('{"startAt": -5}', "startAt must be a time in milliseconds"),
+           ('{"on": "yes"}', "on must be true or false")]
+    if _clock(lamp):
+        bad.append(('{"startAt": %d}' % (_lamp_now(lamp)[0] + 120000), "startAt is more than a minute ahead"))
+    for text, message in bad:
+        r = _raw_activate(lamp, "tl-body", text)
+        assert _is_error(r, message), (text, r.status_code, r.text)
+    s = _state(lamp)
+    assert s["brightness"] == 40 and s["timeline"] is None, "a refused activation applies nothing"
+
+
+def test_start_at_ahead_waits(lamp, scenes, kept):
+    _need_clock(lamp)
+    assert lamp.post("/api/brightness", json={"brightness": 40}).status_code == 200
+    assert scenes.put("tl-ahead", {"brightness": 150, "cues": [{"at": 5, "brightness": 151}]}).status_code == 200
+    now, t_ref = _lamp_now(lamp)
+    got = _start(lamp, "tl-ahead", {"startAt": int(now) + 3000})
+    assert got["timed"] is True and got["clock"] is True, got
+    start = t_ref + 3.0   # the start on this computer's clock
+    states = _timed_watch(lamp, start + 1.5)
+    early = [s for t, s in states if t < start - 0.3]
+    assert early and all(s["timeline"] and s["timeline"]["waiting"] and s["timeline"]["pos"] == 0
+                         and s["brightness"] == 40 for s in early), early
+    begun = [(t, s) for t, s in states if s["timeline"] and not s["timeline"]["waiting"]]
+    assert begun, "the run never started"
+    t, s = begun[0]
+    assert t > start - 0.3, f"started {start - t:.2f} s early"
+    assert s["timeline"]["pos"] <= t - start + 0.4 and s["brightness"] == 150, s
+
+
+def test_manual_change_while_waiting_cancels(lamp, scenes, kept):
+    _need_clock(lamp)
+    assert lamp.post("/api/brightness", json={"brightness": 40}).status_code == 200
+    assert scenes.put("tl-cancel", {"brightness": 150, "cues": [{"at": 5, "brightness": 151}]}).status_code == 200
+    now, t_ref = _lamp_now(lamp)
+    _start(lamp, "tl-cancel", {"startAt": int(now) + 3000})
+    assert _state(lamp)["timeline"]["waiting"] is True
+    assert lamp.post("/api/brightness", json={"brightness": 77}).status_code == 200
+    s = _state(lamp)
+    assert s["timeline"] is None and s["scene"] is None, s
+    time.sleep(max(0.0, t_ref + 4.0 - time.time()))   # past the start it would have had
+    s = _state(lamp)
+    assert s["timeline"] is None and s["brightness"] == 77, s
+
+
+def test_start_at_behind_enters_late(lamp, scenes, kept):
+    _need_clock(lamp)
+    assert lamp.post("/api/brightness", json={"brightness": 230}).status_code == 200
+    # 8 s: brightness glides from 0 to 200 (a cue cannot sit at 0)
+    doc = {"brightness": 0, "cues": [{"at": 0.1, "fade": 7.9, "brightness": 200}]}
+    assert scenes.put("tl-late", doc).status_code == 200
+    now, _ = _lamp_now(lamp)
+    _start(lamp, "tl-late", {"startAt": int(now) - 4000})
+    first = _state(lamp)
+    assert 3.6 <= first["timeline"]["pos"] <= 4.8, first
+    assert 75 <= first["brightness"] <= 125, first
+    states = [first] + [s for _, s in _timed_watch(lamp, time.time() + 2)]
+    assert all(s["brightness"] != 0 for s in states), [s["brightness"] for s in states]
+
+
+def test_start_at_past_the_end_shows_final_look(lamp, scenes, effects, kept):
+    _need_clock(lamp)
+    a, b = effects
+    assert lamp.post("/api/power", json={"on": True}).status_code == 200
+    doc = {"script": a, "brightness": 60, "cues": [{"at": 2, "script": b, "brightness": 140}]}
+    assert scenes.put("tl-past", doc).status_code == 200
+    now, _ = _lamp_now(lamp)
+    _start(lamp, "tl-past", {"startAt": int(now) - 60000})
+    s = _state(lamp)
+    assert s["timeline"] is None and s["scene"] == "tl-past", s
+    assert s["brightness"] == 140 and s["current"] == b, s
+
+
+def test_start_at_too_far_ahead_is_400(lamp, scenes, effects, kept):
+    _need_clock(lamp)
+    a, _ = effects
+    assert scenes.put("tl-far-plain", {"brightness": 91}).status_code == 200
+    assert scenes.put("tl-far-timed", {"script": a, "cues": [{"at": 2, "brightness": 92}]}).status_code == 200
+    for name in ("tl-far-plain", "tl-far-timed"):
+        now, _ = _lamp_now(lamp)
+        r = lamp.post(f"/api/scenes/{name}/activate", json={"startAt": int(now) + 65000})
+        assert _is_error(r, "startAt is more than a minute ahead"), (r.status_code, r.text)
+    assert _state(lamp)["timeline"] is None
+
+
+def test_plain_scene_accepts_start_at(lamp, scenes, kept):
+    assert lamp.post("/api/brightness", json={"brightness": 40}).status_code == 200
+    assert scenes.put("tl-plain-at", {"brightness": 90}).status_code == 200
+    if not _clock(lamp):   # no time: startAt is ignored, the scene applies at once
+        got = _start(lamp, "tl-plain-at", {"startAt": 1})
+        assert got["clock"] is False and _state(lamp)["brightness"] == 90, got
+        return
+    now, t_ref = _lamp_now(lamp)
+    got = _start(lamp, "tl-plain-at", {"startAt": int(now) + 2000})
+    assert got == {"status": "ok", "scene": "tl-plain-at", "timed": False, "clock": True, "power": "kept"}, got
+    s = _state(lamp)
+    assert s["brightness"] == 40 and s["timeline"]["waiting"] is True, s
+    time.sleep(max(0.0, t_ref + 2.8 - time.time()))
+    s = _state(lamp)
+    assert s["brightness"] == 90 and s["timeline"] is None and s["scene"] == "tl-plain-at", s
+
+
+@contextlib.contextmanager
+def _ai_key(lamp, perms, **extra):
+    r = lamp.post("/api/keys", json={"role": "ai", "label": "timed-test", "perms": perms, **extra})
+    assert r.status_code == 200, r.text
+    e = r.json()
+    try:
+        yield e["key"]
+    finally:
+        lamp.delete(f"/api/keys/{e['id']}")
+
+
+def test_brightness_cap_holds_for_the_run(lamp, scenes, kept):
+    doc = {"brightness": 30, "cues": [{"at": 1, "brightness": 200}, {"at": 2.5, "brightness": 220}]}
+    assert scenes.put("tl-cap", doc).status_code == 200
+    with _ai_key(lamp, ["control"], maxBrightness=60) as tok:
+        _start(lamp, "tl-cap", token=tok)
+    time.sleep(1.6)
+    s = _state(lamp)
+    assert s["timeline"] is not None and s["brightness"] == 60, s
+    time.sleep(1.5)
+    s = _state(lamp)
+    assert s["timeline"] is None and s["brightness"] == 60, s
+
+
+# ---------- reboot (these restart the lamp; keep them last) -----------------
+
+
+def _reboot(lamp):
+    """Restarts the lamp (POST /api/name with its own name) and waits for it."""
+    while lamp.get("/api/health").json()["uptime"] < 15:   # boot_guard: never two quick reboots
+        time.sleep(1)
+    r = lamp.post("/api/name", json={"name": lamp.get("/api").json()["nodeName"]})
+    assert r.status_code == 200, r.text
+    time.sleep(4)
+    end = time.time() + 60
+    while time.time() < end:
+        try:
+            h = lamp.get("/api/health").json()
+            if h["uptime"] < 60:
+                return h
+        except (requests.RequestException, ValueError):
+            pass
+        time.sleep(1)
+    raise AssertionError("the lamp did not come back")
+
+
+def _until(lamp, ok, seconds):
+    """The first state for which ok(state) holds, polled for `seconds`; else the last."""
+    end, s = time.time() + seconds, None
+    while time.time() < end:
+        s = _state(lamp)
+        if ok(s):
+            break
+        time.sleep(0.3)
+    return s
+
+
+def test_reboot_resumes_a_loop_with_its_cap(lamp, scenes, effects, kept):
+    a, _ = effects
+    doc = {"script": a, "brightness": 50, "loop": 10, "cues": [{"at": 5, "brightness": 200}]}
+    assert scenes.put("tl-reboot-loop", doc).status_code == 200
+    with _ai_key(lamp, ["control"], maxBrightness=60) as tok:
+        _start(lamp, "tl-reboot-loop", token=tok)
+    _reboot(lamp)
+    s = _until(lamp, lambda s: s["timeline"] is not None, 10)
+    assert s["timeline"] is not None and s["timeline"]["loop"] is True, s
+    assert s["scene"] == "tl-reboot-loop", s
+    if os.environ.get("NTP_SERVER"):   # the clock arrives after the boot: the loop moves to it
+        end = time.time() + 40
+        while not lamp.get("/api/ntp").json().get("synced") and time.time() < end:
+            time.sleep(1)
+        assert lamp.get("/api/ntp").json().get("synced"), "the lamp found no time after the reboot"
+        time.sleep(1.5)   # the player looks for the clock once a second
+        t0 = time.time()
+        s = _state(lamp)
+        t1 = time.time()
+        now = lamp.get("/api/ntp").json()["now"]
+        t2 = time.time()
+        at_state = now / 1000.0 - ((t1 + t2) / 2 - (t0 + t1) / 2)
+        diff = (s["timeline"]["pos"] - at_state % 10 + 5) % 10 - 5
+        assert abs(diff) <= 0.3, ("not at the clock position", s["timeline"], now)
+    while lamp.get("/api/health").json()["uptime"] < 25:   # boot_guard writes once, 10 s after boot is done
+        time.sleep(1)
+    first = lamp.get("/api/debug/writes").json()
+    states = [s for _, s in _timed_watch(lamp, time.time() + 10.5, every=0.5)]
+    assert all(s["timeline"] is not None for s in states)
+    assert all(s["brightness"] <= 60 for s in states), [s["brightness"] for s in states]
+    assert any(s["brightness"] == 60 for s in states), "the 200 cue lands at the cap"
+    assert lamp.get("/api/debug/writes").json() == first, "a resumed loop writes nothing"
+
+
+def test_reboot_ends_a_run_once_with_its_final_look(lamp, scenes, effects, kept):
+    a, b = effects
+    assert lamp.post("/api/power", json={"on": True}).status_code == 200
+    doc = {"script": a, "brightness": 50, "cues": [{"at": 30, "script": b, "brightness": 140}]}
+    assert scenes.put("tl-reboot-once", doc).status_code == 200
+    _start(lamp, "tl-reboot-once")
+    assert _state(lamp)["timeline"] is not None
+    _reboot(lamp)
+    s = _until(lamp, lambda s: s["brightness"] == 140, 10)
+    assert s["timeline"] is None and s["scene"] == "tl-reboot-once", s
+    assert s["brightness"] == 140 and s["current"] == b, s
+    assert lamp.get("/api/play/current").json()["current"] == b, "the final look is saved"
+    _reboot(lamp)   # and the record is gone: nothing starts again
+    s = _until(lamp, lambda s: s["brightness"] == 140 and s["current"] == b, 10)
+    assert s["timeline"] is None and s["brightness"] == 140 and s["current"] == b, s

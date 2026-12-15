@@ -1,6 +1,7 @@
 #pragma once
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 #include "esp_http_server.h"
 // Scenes — named, saved snapshots of the lamp's user-facing state, recalled
 // in one call (see scene_api.c for the document and the activation order).
@@ -36,3 +37,8 @@ void scene_api_end(void);
 /** Makes `name` the current scene with the look the lamp shows now (NULL: no
  *  current scene). Used by the timed-scene player when a run ends. */
 void scene_api_set_current(const char *name);
+
+/** A plain scene whose startAt has come (the timed-scene player, outside its
+ *  lock): activated like scene_api_activate, its brightness at most `cap`,
+ *  switched on when `on` (unless the scene sets power). */
+void scene_api_activate_later(const char *name, uint8_t cap, bool on);

@@ -80,6 +80,10 @@ know you did:
   image library (`/api/images`), browse them as thumbnails in the apps or
   `/draw`, and play them as a slideshow with the built-in `carousel`
   effect — dwell, crossfade, and shuffle are live-tunable knobs.
+- **Scenes & timed scenes** — save what the lamp shows as a named scene
+  and recall it in one call; a scene can carry cues and a loop that the
+  lamp plays by itself, start several lamps together at a common time
+  (`startAt`), and pick up again after a reboot.
 - **HTTP API** — power, color, brightness, modes, scripts, limits, OTA:
   everything the portal does, a `curl` away.
 - **MQTT** — power, color, brightness, mode, and effect next/prev topics

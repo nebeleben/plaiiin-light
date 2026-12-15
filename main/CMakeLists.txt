@@ -117,6 +117,7 @@ idf_component_register(
         "scene_store.c"
         "scene_api.c"
         "scene_run.c"
+        "scene_run_boot.c"
         "timeline_json.c"
         "pairing.c"
         "form_prompt.c"

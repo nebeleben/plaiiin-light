@@ -163,7 +163,7 @@ static void on_fade_complete(bool was_off)
     }
 }
 
-void light_api_apply_power(bool on)
+static void apply_power(bool on, bool mirror)
 {
     scene_run_user_change(SCENE_RUN_POWER);
     // Remember the user's choice so a reboot/power-loss restores it (main.c).
@@ -198,7 +198,17 @@ void light_api_apply_power(bool on)
         led_control_power(on);
     }
     mqtt_client_publish_state();
-    swarm_notify_state();   // PlanV3 V2.5 — mirror to swarm (no-op if not an active member)
+    if (mirror) swarm_notify_state();   // PlanV3 V2.5 — mirror to swarm (no-op if not an active member)
+}
+
+void light_api_apply_power(bool on)
+{
+    apply_power(on, true);
+}
+
+void light_api_apply_power_unmirrored(bool on)
+{
+    apply_power(on, false);
 }
 
 // Uniform api-mode paint. The persisting set_all is deliberate — this is the

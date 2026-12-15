@@ -252,7 +252,13 @@ A scene may carry a timeline (`cues`, `loop`, `fade`): up to 16 cues, times to
 0.1 s, `at` up to 86400 s, `fade` 0-3600 s, `loop` 1-3600 s, 16 tunes per
 look, 4096 bytes per document. The lamp validates and stores it on every
 build; a save without those keys keeps the stored timeline; `GET /api`
-reports `timedScenes` (whether the player is built in).
+reports `timedScenes` (whether the player is built in). Activation takes an
+optional `{"startAt": <unix ms>, "on": true}` (plain and timed scenes): lamps
+with the time start together at `startAt` (at most 60 s ahead; a late start
+enters mid-timeline), `on` switches the lamp on at the start, and the answer
+adds `timed`, `clock` and `power`. A running loop resumes after a reboot (at
+the clock position once the lamp has the time), a run-once scene shows its
+final look instead; an AI key's brightness cap holds for the whole run.
 
 The complete HTTP contract is also served machine-readably at `GET /api/openapi.json`
 (OpenAPI 3, source `docs/openapi.json`).

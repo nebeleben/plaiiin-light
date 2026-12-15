@@ -599,6 +599,10 @@ void app_main(void)
     //    panel (deferred from step 6c). On a safe boot this holds it dark.
     boot_restore_panel();
 
+    // 8b. A timed scene that was playing goes on: a loop plays on, a scene
+    //     that runs once shows its final look. Skipped in safe boot.
+    scene_run_boot();
+
     // 8a. Arm the stable-uptime timer that clears the boot-fail streak. On a
     //     safe boot it leaves the streak latched (stays dark until a power
     //     command), so the next boot does not relapse into a brown-out loop.

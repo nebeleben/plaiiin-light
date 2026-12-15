@@ -2587,7 +2587,29 @@
       "post": {
         "operationId": "activateScene",
         "summary": "Activate a scene",
-        "description": "Applies the scene in the correct order (content, params, brightness, power, then colour) using the lamp's normal fades; persists, and mirrors to MQTT/swarm like manual control. Prefer this over issuing the individual calls yourself. A scene with a timeline starts a run (see `State.timeline`); its start look's effect or image must be on the lamp, otherwise 404 (`no such script` / `no such image`) and nothing starts, while a cue's missing effect or image is skipped. Errors: 404 `no such scene`, `no such script`, `no such image`. Role: user.",
+        "description": "Applies the scene in the correct order (content, params, brightness, power, then colour) using the lamp's normal fades; persists, and mirrors to MQTT/swarm like manual control. Prefer this over issuing the individual calls yourself. A scene with a timeline starts a run (see `State.timeline`); its start look's effect or image must be on the lamp, otherwise 404 (`no such script` / `no such image`) and nothing starts, while a cue's missing effect or image is skipped. Errors: 404 `no such scene`, `no such script`, `no such image`. Role: user. Optional body `{startAt, on}`: `startAt` ahead, the lamp keeps its look (`timeline.waiting`) until then, a manual change cancels it; behind, a timed scene enters at that position. A run resumes after a reboot; an AI key's brightness cap holds for the whole run. 400: `body must be a JSON object`, `startAt must be a time in milliseconds`, `startAt is more than a minute ahead`, `on must be true or false`.",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "startAt": {
+                    "type": "integer",
+                    "format": "int64",
+                    "minimum": 0,
+                    "description": "Unix ms; at most 60000 ahead. Ignored without the time."
+                  },
+                  "on": {
+                    "type": "boolean",
+                    "description": "Switch the lamp on at the start, unless the scene sets power."
+                  }
+                }
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "OK",
@@ -2601,6 +2623,23 @@
                     },
                     "scene": {
                       "type": "string"
+                    },
+                    "timed": {
+                      "type": "boolean",
+                      "description": "A timed run was started."
+                    },
+                    "clock": {
+                      "type": "boolean",
+                      "description": "The lamp had the time (false: started on arrival)."
+                    },
+                    "power": {
+                      "type": "string",
+                      "enum": [
+                        "scene",
+                        "on",
+                        "kept"
+                      ],
+                      "description": "scene: the scene sets power; on: switched on as asked; kept: left as it was. Absent on older firmware."
                     }
                   }
                 }
