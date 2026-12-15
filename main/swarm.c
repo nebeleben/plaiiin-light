@@ -194,8 +194,15 @@ static uint32_t         s_timed_pkt_next_seq;
 static int              s_timed_copies_left;
 static int64_t          s_timed_copy_at_ms;
 // A run ended here by a change (not by itself, not by another timed start):
-// the next state snapshot is sent twice, the second ~200 ms later.
-static volatile bool    s_snapshot_twice = false;
+// a state snapshot goes out at once and twice more, ~200 ms apart, each a new
+// packet. s_tx_run_end_only: the pending snapshot was asked for by that end
+// alone (no change of state since), so a timed start right after cancels it.
+#define SW_RUN_END_REPEATS     2
+#define SW_RUN_END_GAP_MS      200
+static volatile uint8_t s_snapshot_repeats = 0;
+static volatile bool    s_tx_run_end_only = false;
+// Queued to wake the worker at once; dropped by swarm_handle_rx (too short).
+static const swarm_rx_item_t s_wake_item;
 #endif
 
 // Diagnostics — written only by the worker task; read from any task via
@@ -694,8 +701,24 @@ static void swarm_broadcast_params(const char *effect)
     cJSON_Delete(root);
 }
 
+#ifdef CONFIG_PLAIIIN_TIMED_SCENES
+// A scene was started in the swarm since a run ended here: the run-end
+// snapshot and its repeats are obsolete. Sent now, they would reach members
+// already waiting for the new start and end their wait.
+static void swarm_drop_run_end(void)
+{
+    taskENTER_CRITICAL(&s_ext_lock);
+    s_snapshot_repeats = 0;
+    if (s_tx_run_end_only) { s_tx_pending = false; s_tx_run_end_only = false; }
+    taskEXIT_CRITICAL(&s_ext_lock);
+}
+#endif
+
 static void swarm_apply_scene(const char *name)
 {
+#ifdef CONFIG_PLAIIIN_TIMED_SCENES
+    swarm_drop_run_end();   // a peer's scene (or its end) follows any run end here
+#endif
     if (!name[0]) {   // the origin's scene ended: end ours too
         s_applying = true;
         scene_api_end();
@@ -721,6 +744,7 @@ static void swarm_apply_scene(const char *name)
 // that name was activated by the kind-1 packet already.
 static void swarm_apply_timed(const char *name, const uint8_t *body)
 {
+    swarm_drop_run_end();   // also on a member without the scene
     uint64_t t = 0;
     for (int i = 7; i >= 0; i--) t = (t << 8) | body[i];
     int64_t start_ms = t <= (uint64_t)INT64_MAX ? (int64_t)t : 0;
@@ -999,18 +1023,32 @@ static void swarm_worker_task(void *arg)
                 s_tx_pending = false;
                 swarm_broadcast_snapshot();
 #ifdef CONFIG_PLAIIIN_TIMED_SCENES
-                // After a run ended here: once more ~200 ms later, as a new
-                // packet. A member still in its run took the first as a power
-                // change (power differed); this one has its power and ends its
-                // run with the look. For every other member it changes nothing.
-                if (s_snapshot_twice) {
-                    s_snapshot_twice = false;
-                    s_tx_pending_since_ms = now_ms() + 100;
+                // After a run ended here: twice more, ~200 ms apart, each a new
+                // packet. A member still in its run takes the first it gets as
+                // a power change if power differed, and a later one (same
+                // power now) as the look, which ends its run: any two of the
+                // three do. For every other member a repeat changes nothing.
+                taskENTER_CRITICAL(&s_ext_lock);
+                s_tx_run_end_only = false;
+                if (s_snapshot_repeats > 0) {
+                    s_snapshot_repeats--;
+                    s_tx_pending_since_ms = now_ms() + SW_RUN_END_GAP_MS - 100;
                     s_tx_pending = true;
+                    s_tx_run_end_only = true;   // a start before it cancels it
                 }
+                taskEXIT_CRITICAL(&s_ext_lock);
 #endif
             }
         }
+#ifdef CONFIG_PLAIIIN_TIMED_SCENES
+        // A run-end snapshot or repeat goes out when due, not at the next
+        // 100 ms turn: the three stay ~200 ms apart and are over in ~0.5 s,
+        // the time in which a start elsewhere can cross one of them.
+        if (s_tx_pending && (s_tx_run_end_only || s_snapshot_repeats > 0)) {
+            int64_t due = s_tx_pending_since_ms + 100 - now_ms();
+            if (due < wait_ms) wait_ms = due > 0 ? (int32_t)due : 1;
+        }
+#endif
 
         if (s_params_pending && now_ms() - s_params_pending_since_ms >= 150) {
             char name[SW_MAX_NAME_LEN + 1];
@@ -1197,6 +1235,9 @@ void swarm_notify_state(void)
         s_tx_pending_since_ms = now_ms();
     }
     s_tx_pending = true;
+#ifdef CONFIG_PLAIIIN_TIMED_SCENES
+    s_tx_run_end_only = false;   // a change of its own: a timed start keeps it
+#endif
 }
 
 void swarm_notify_scene(const char *name)
@@ -1214,7 +1255,17 @@ void swarm_notify_run_ended(void)
     // A run ended while applying a peer's packet sends nothing (no loop).
     if (!s_member || !s_enabled) return;
     if (s_applying && xTaskGetCurrentTaskHandle() == s_worker_task_handle) return;
-    s_snapshot_twice = true;
+    taskENTER_CRITICAL(&s_ext_lock);
+    s_snapshot_repeats = SW_RUN_END_REPEATS;
+    // At once, not with some later change: a save or delete of the running
+    // scene ends the run with no snapshot of its own. A change that comes
+    // with its own snapshot (colour, a plain scene) joins this one.
+    if (!s_tx_pending) {
+        s_tx_pending_since_ms = now_ms();
+        s_tx_pending = true;
+        s_tx_run_end_only = true;
+    }
+    taskEXIT_CRITICAL(&s_ext_lock);
 }
 
 void swarm_notify_timed(const char *name, int64_t start_at_ms, bool on)
@@ -1229,8 +1280,14 @@ void swarm_notify_timed(const char *name, int64_t start_at_ms, bool on)
     s_timed_start_ms = start_at_ms;
     s_timed_on = on;
     s_timed_pending = true;
-    s_snapshot_twice = false;   // the run that ended was replaced by this start
     taskEXIT_CRITICAL(&s_ext_lock);
+    // The run that ended was replaced by this start: a snapshot asked for by
+    // that end alone would reach members already waiting for this start and
+    // end their wait (an app that saves the running scene, then starts it).
+    swarm_drop_run_end();
+    // Kind 1 and kind 3 out now, not at the worker's next 100 ms turn: a
+    // member's own run-end repeats stop when it hears them.
+    if (s_rx_queue) xQueueSend(s_rx_queue, &s_wake_item, 0);
 }
 #endif
 

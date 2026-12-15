@@ -452,9 +452,10 @@ then is a manual change on a member: a different power is applied alone and
 the run goes on (unless the scene sets power), anything else is applied as
 always and ends the run. A run that ends by itself sends nothing; one that
 ends by a change (manual, a plain scene, saving or deleting it) makes the
-member send its next snapshot twice, ~200 ms apart, so a member still in its
-run ends it even when the same snapshot also switched power (the first is
-taken as power only, the second as the look). Byte
+member send a snapshot at once and twice more, ~200 ms apart, so a member
+still in its run ends it even when the same snapshot also switched power
+(the first it gets is taken as power only, a later one as the look); a timed
+start on that member, or a scene start heard from a peer, cancels the rest. Byte
 layout in [`docs/protocol.md`](docs/protocol.md#extension-packets--plsw-v2-270).
 
 **NVS block** (survives OTA and USB reflash unless the `nvs` partition

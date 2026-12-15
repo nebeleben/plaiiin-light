@@ -630,16 +630,24 @@ and HMAC rules.
   sets power is ended by it, as by a local power change); otherwise it is
   applied as always, which ends the run. Plain scenes are sent as before:
   kind 1, then the snapshot.
-- **A run that ends by a change sends its snapshot twice.** When a timed
-  run (playing or waiting) ends on a member by anything other than reaching
-  its end or another timed start — a manual change, a plain scene, saving or
-  deleting the scene — the next v1 snapshot from that member goes out twice,
-  the second ~200 ms after the first as a new packet (new `seq`, current
-  state). A member still in its run takes the first as a power change when
-  the power differs (it keeps running) and the second, with the same power
-  now, as a change of the look, so it ends its run and takes the look; for
-  every other member the second changes nothing. A member that ends its run
-  because of a received snapshot sends nothing.
+- **A run that ends by a change sends its snapshot three times.** When a
+  timed run (playing or waiting) ends on a member by anything other than
+  reaching its end or another timed start — a manual change, a plain scene,
+  saving or deleting the scene — that member sends a v1 snapshot at once
+  (with the change's own snapshot when the change makes one; a save or
+  delete makes none) and twice more, ~200 ms apart, each a new packet (new
+  `seq`, current state). A member still in its run takes the first it gets
+  as a power change when the power differs (it keeps running) and a later
+  one, with the same power now, as a change of the look, so it ends its run
+  and takes the look: any two of the three do. When the power does not
+  differ, any one does; for every other member the repeats change nothing.
+  A timed start made on that member, or a kind 1 or kind 3 heard from a
+  peer, cancels what is still to go of it (a snapshot only the end asked
+  for, and the repeats): the swarm has moved on to a new start, and a late
+  repeat would end the new run or wait on a member. An origin sends kind 1
+  and kind 3 at once, not at the worker's next turn, to keep that window
+  short. A member that ends its run because of a received packet sends
+  nothing.
 - **No echo:** applying a received packet never broadcasts one of its own.
 
 ## Form factors & geometry

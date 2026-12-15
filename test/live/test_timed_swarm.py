@@ -132,6 +132,10 @@ def scenes(swarm):
     finally:
         for lamp, name in stored:
             lamp.delete(f"/api/scenes/{name}")
+        # Deleting a running scene ends the run, and the lamp sends its state
+        # three times over ~0.5 s so every member ends its run too; the next
+        # test starts after that, not into it.
+        time.sleep(QUIET)
 
 
 def _until(lamps, ok, seconds, every=0.3):
@@ -248,8 +252,8 @@ def test_colour_change_on_one_member_ends_both(swarm, scenes, effects):
     time.sleep(QUIET)
     assert _state(lamp)["timeline"] is None
     s2 = _until([lamp2], lambda st: st[0]["timeline"] is None, 3)[0]
-    # a run ended by hand: the snapshot is sent twice
-    assert s2["timeline"] is None, (_brief([s2]), _heard(lamp2, rx0, 2))
+    # a run ended by hand: the snapshot is sent three times
+    assert s2["timeline"] is None, (_brief([s2]), _heard(lamp2, rx0, 3))
     assert s2["color"] == [12, 34, 56], "the change itself is mirrored as always"
 
 
@@ -302,8 +306,8 @@ def test_power_and_look_together_end_the_member_run(swarm, scenes, effects):
     """A snapshot that changes power and look at once (here: a plain scene the
     member lacks, activated with "on": true on a switched-off origin) ends the
     member's run too: after a run ends on the origin, the origin sends its
-    snapshot twice; the member takes the first as a power change and the
-    second, with its power now the same, as a change of the look."""
+    snapshot three times; the member takes the first it gets as a power
+    change and a later one, with its power now the same, as the look."""
     lamp, lamp2 = swarm
     _, b = effects
     _start_both(lamp, lamp2, scenes, effects)
@@ -324,6 +328,6 @@ def test_power_and_look_together_end_the_member_run(swarm, scenes, effects):
 
     states = _until(swarm, done, 1.0, every=0.2)
     took = time.time() - t0
-    # kind 1 (a scene it lacks) and the snapshot twice
-    assert done(states), (_brief(states), _heard(lamp2, rx0, 3))
+    # kind 1 (a scene it lacks) and the snapshot three times
+    assert done(states), (_brief(states), _heard(lamp2, rx0, 4))
     assert took <= 1.6, f"took {took:.2f} s"

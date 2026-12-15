@@ -85,11 +85,13 @@ void swarm_notify_timed(const char *name, int64_t start_at_ms, bool on);
 
 /** A timed run (playing or waiting) ended here by a change — a manual change,
  *  another plain scene, saving or deleting its scene — not by reaching its
- *  end and not by another timed start: the next state snapshot goes out twice,
- *  the second ~200 ms later as a new packet, so a member still in its run
- *  that takes the first as a power change ends its run on the second. A no-op
- *  when not an active member, and on the worker task while it applies a
- *  received packet. Built only with CONFIG_PLAIIIN_TIMED_SCENES. */
+ *  end and not by another timed start: a state snapshot goes out at once
+ *  (joining one the change itself asks for) and twice more ~200 ms apart,
+ *  each a new packet, so a member still in its run that takes one as a power
+ *  change ends its run on a later one. A timed start right after cancels a
+ *  snapshot that only the run's end asked for. A no-op when not an active
+ *  member, and on the worker task while it applies a received packet. Built
+ *  only with CONFIG_PLAIIIN_TIMED_SCENES. */
 void swarm_notify_run_ended(void);
 
 /** Mark the tunes of effect `name` changed (2.7.0, "PLSW" v2 params packet):
