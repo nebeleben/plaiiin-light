@@ -754,6 +754,7 @@ def test_start_at_past_the_end_shows_final_look(lamp, scenes, effects, kept):
     s = _state(lamp)
     assert s["timeline"] is None and s["scene"] == "tl-past", s
     assert s["brightness"] == 140 and s["current"] == b, s
+    assert lamp.get("/api/play/current").json()["current"] == b, "the final look is saved"
 
 
 def test_start_at_too_far_ahead_is_400(lamp, scenes, effects, kept):
@@ -891,3 +892,26 @@ def test_reboot_ends_a_run_once_with_its_final_look(lamp, scenes, effects, kept)
     _reboot(lamp)   # and the record is gone: nothing starts again
     s = _until(lamp, lambda s: s["brightness"] == 140 and s["current"] == b, 10)
     assert s["timeline"] is None and s["brightness"] == 140 and s["current"] == b, s
+
+
+def test_reboot_while_waiting_starts_nothing(lamp, scenes, kept):
+    end = time.time() + 40   # the previous test rebooted the lamp: its clock may still be on the way
+    while os.environ.get("NTP_SERVER") and not _clock(lamp) and time.time() < end:
+        time.sleep(1)
+    _need_clock(lamp)
+    assert lamp.post("/api/brightness", json={"brightness": 80}).status_code == 200
+    assert scenes.put("tl-reboot-wait", {"cues": [{"at": 2, "brightness": 200}]}).status_code == 200
+    while lamp.get("/api/health").json()["uptime"] < 15:   # so _reboot restarts at once, well before the start
+        time.sleep(1)
+    now, _ = _lamp_now(lamp)
+    _start(lamp, "tl-reboot-wait", {"startAt": int(now) + 20000})
+    assert _state(lamp)["timeline"]["waiting"] is True
+    _reboot(lamp)
+    end = time.time() + 30
+    while time.time() < end:
+        s = _state(lamp)
+        assert s["timeline"] is None and s["brightness"] == 80, s
+        time.sleep(1)
+    first = lamp.get("/api/debug/writes").json()
+    time.sleep(10)
+    assert lamp.get("/api/debug/writes").json() == first, "nothing is written after such a boot"

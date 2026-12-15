@@ -226,7 +226,10 @@ nothing — no run, nothing saved, the current scene unchanged.
   own timer and moves to the clock position as soon as the lamp has the
   time; a lamp without time sync stays on its timer. A scene
   that runs once does not start again: the lamp puts up its final look,
-  saves it and keeps the scene current. A safe boot starts nothing.
+  saves it and keeps the scene current. A run that was still waiting for
+  its `startAt` leaves no record and starts nothing. Nothing is resumed
+  after a crash, a watchdog or a brown-out reset, nor in a safe boot: the
+  record is dropped and the lamp keeps what it restored at boot.
 - **Brightness limits.** The lamp's own limits (`/api/limits`) apply as
   always. A run started with an AI key that has a brightness cap
   (`maxBrightness`) never sets a brightness above that cap — not at a cue,

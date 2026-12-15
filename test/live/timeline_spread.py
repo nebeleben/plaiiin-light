@@ -13,14 +13,16 @@ Compared at a common instant, two lamps are as far apart as their starts.
 
 `pos` comes rounded to 0.1 s, so one reading only says the start lies between
 t_send - pos - 0.05 and t_recv - pos + 0.05. The readings are taken at offsets
-that shift by 37 ms a round, so together they narrow each lamp's start down;
-the middle of what is left is the estimate, and the difference between the
-two lamps' estimates is the result. The per-round midpoint differences are
-printed too; they carry up to 0.1 s of rounding.
+that shift by 37 ms a round, so together they narrow each lamp's start down
+to an interval. The result is the largest difference the two intervals still
+allow: the distance between their middles plus half of each width. Readings
+of one lamp that leave no common interval mean its start moved during the
+run (a clock step, a late start): that fails. The per-round midpoint
+differences are printed too; they carry up to 0.1 s of rounding.
 
     python3 timeline_spread.py [--token HOST=TOKEN ...] HOST HOST
 
-Exit code 0 = PASS (difference <= 50 ms plus the larger half round trip),
+Exit code 0 = PASS (largest difference <= 50 ms plus the larger half round trip),
 1 = FAIL, 2 = a lamp has no time, refused the scene, or the arguments are wrong.
 """
 import argparse
@@ -146,28 +148,26 @@ def main(argv=None):
     est, width = {}, {}
     for h, v in samples.items():
         b = bounds(v)
-        if b is None:   # the readings disagree (a clock moved): fall back to the mean
-            est[h] = statistics.mean(start_of(*s) for s in v)
-            width[h] = None
-            out("%s: readings disagree, using the mean of the midpoints" % h)
-        else:
-            est[h] = (b[0] + b[1]) / 2
-            width[h] = (b[1] - b[0]) * 1000
+        if b is None:
+            out("FAIL: %s's readings disagree: its start moved during the run" % h)
+            return 1
+        est[h] = (b[0] + b[1]) / 2
+        width[h] = (b[1] - b[0]) * 1000
     diff = abs(est[lamps[1].host] - est[lamps[0].host]) * 1000
+    largest = diff + (width[lamps[0].host] + width[lamps[1].host]) / 2
     half_rtt = max(statistics.median(v) for v in rtts.values()) / 2 * 1000
     limit = LIMIT_MS + half_rtt
     out()
     for h in samples:
         out("%s: start known to %s, median rtt %.0f ms" % (
-            h, "n/a" if width[h] is None else "%.0f ms" % width[h], statistics.median(rtts[h]) * 1000))
+            h, "%.0f ms" % width[h], statistics.median(rtts[h]) * 1000))
     if per_round:
         out("per-round midpoint differences: %+.0f .. %+.0f ms (each with up to 100 ms of rounding)"
             % (min(per_round), max(per_round)))
-    if None not in width.values():
-        out("largest difference the readings allow: %.1f ms" % (diff + (width[lamps[0].host] + width[lamps[1].host]) / 2))
-    out("difference: %.1f ms (limit %.1f ms = %.0f + half round trip %.1f)"
-        % (diff, limit, LIMIT_MS, half_rtt))
-    ok = diff <= limit
+    out("difference of the middles: %.1f ms" % diff)
+    out("largest difference the readings allow: %.1f ms (limit %.1f ms = %.0f + half round trip %.1f)"
+        % (largest, limit, LIMIT_MS, half_rtt))
+    ok = largest <= limit
     out("PASS" if ok else "FAIL")
     return 0 if ok else 1
 

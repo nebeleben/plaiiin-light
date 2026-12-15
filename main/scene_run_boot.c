@@ -6,6 +6,10 @@
 // no position is stored. At boot a loop plays on (from 0 on the lamp's timer,
 // moving to the clock position once the clock is there) and a scene that runs
 // once shows its final look, which the player saves, and the record goes.
+// Only after a power-on, a software reset (reboot route, OTA) or an external
+// reset: after a panic, a watchdog or a brown-out, and in safe boot, the
+// record is dropped and the lamp keeps what the boot restored, so a run that
+// crashes the lamp cannot restart it forever (there is no OTA rollback).
 #include "scene_run.h"
 
 #ifdef CONFIG_PLAIIIN_TIMED_SCENES
@@ -16,6 +20,7 @@
 #include "boot_guard.h"
 #include "cJSON.h"
 #include "esp_log.h"
+#include "esp_system.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -55,11 +60,18 @@ static tl_doc_t *load(const char *name)
 
 void scene_run_boot(void)
 {
-    if (boot_guard_is_safe()) return;   // safe boot starts nothing; the record waits
     char rec[8 + SCENE_MAX_NAME + 1] = {0};
     config_get_str_or(RECORD_KEY, rec, sizeof(rec), "");
     char *sp = strchr(rec, ' ');
     if (!sp) return;   // no run was playing
+    esp_reset_reason_t why_reset = esp_reset_reason();
+    if (boot_guard_is_safe() ||
+        (why_reset != ESP_RST_POWERON && why_reset != ESP_RST_SW && why_reset != ESP_RST_EXT)) {
+        ESP_LOGW(TAG, "not resuming '%s' after reset reason %d%s", sp + 1, (int)why_reset,
+                 boot_guard_is_safe() ? " (safe boot)" : "");
+        scene_run_record_clear();
+        return;
+    }
     *sp = 0;
     const char *name = sp + 1;
     int cap = atoi(rec);

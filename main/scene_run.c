@@ -490,12 +490,15 @@ static void follow_clock(void)
 }
 
 // Under s_lock, at the start: the start look becomes the lamp's lasting state
-// (not again on a resume) and a run-once scene notes what the lamp shows.
+// and the run record is written (not again on a resume; a run that only
+// waited leaves no record), and a run-once scene notes what the lamp shows.
 static void begin(void)
 {
     if (!s_resume) {
         if (s_doc->loop_ms == 0) capture_base();
         save_look(&s_doc->start);
+        scene_run_record_save(s_name, s_cap);   // one write; end_run erases it
+        s_recorded = true;
     }
     s_run->ap.lit = led_control_is_on();
     s_begun = true;
@@ -651,8 +654,7 @@ static int begin_run(const char *name, tl_doc_t *doc, bool wall, int64_t start, 
     s_wait_lit = led_control_is_on();
     s_clock_checked_ms = timer_ms();
     s_missing[0] = 0;
-    if (!resume) scene_run_record_save(name, cap);   // one write; end_run erases it
-    s_recorded = true;
+    s_recorded = resume;   // a resumed run's record is there; a new run writes it at its start
     s_active = true;
     s_first = true;
     xSemaphoreTake(s_started, 0);   // nothing stale from an earlier start
