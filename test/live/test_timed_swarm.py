@@ -217,6 +217,27 @@ def test_start_on_one_member_starts_both(swarm, scenes, effects):
     assert s1["timeline"] and s2["timeline"], (s1, s2)
 
 
+def test_change_just_before_a_start_does_not_end_the_member_runs(swarm, scenes, effects):
+    """A change still waiting to be sent when a timed start is made (here a
+    brightness, then the activation with no pause, as Home Assistant does)
+    goes out before the start: after it, its snapshot would end the member's
+    new run and cancel the copies of the start packet."""
+    lamp, lamp2 = swarm
+    a, _ = effects
+    scenes.put(lamp, NAME, _timed_doc(a, 90))
+    scenes.put(lamp2, NAME, _timed_doc(a, 160))
+    time.sleep(QUIET)
+    rx0 = _rx(lamp2)
+    assert lamp.post("/api/brightness", json={"brightness": 33}).status_code == 200
+    r = lamp.post(f"/api/scenes/{NAME}/activate")
+    assert r.status_code == 200 and r.json()["timed"] is True, r.text
+    time.sleep(3)
+    states = [_state(l) for l in swarm]
+    # the snapshot, kind 1, then kind 3 three times
+    assert _playing(states) and all(s["scene"] == NAME for s in states), (_brief(states), _heard(lamp2, rx0, 5))
+    assert states[0]["brightness"] == 90 and states[1]["brightness"] == 160, _brief(states)
+
+
 def _power(lamp, on):
     assert lamp.post("/api/power", json={"on": on}).status_code == 200
 

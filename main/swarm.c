@@ -83,7 +83,8 @@ void light_api_get_persistent_mode(char *out, size_t out_len);
 // A timed scene is announced by kind 1 (for members on older firmware, which
 // activate its start look) and then kind 3, never by a v1 snapshot: a member
 // with the player ignores kind 1 for a timed scene of its own and starts it
-// on kind 3, at the origin's start time.
+// on kind 3, at the origin's start time. A snapshot or tunes still pending
+// from a change made just before the start go out ahead of both.
 //
 // NOTE the HMAC-covered region INCLUDES the hop byte (offset 23) — a
 // relayer that flips hop 0->1 therefore MUST recompute the tag over the
@@ -981,6 +982,34 @@ static void swarm_worker_task(void *arg)
             swarm_handle_rx(&item);
         }
         wait_ms = 100;
+
+#ifdef CONFIG_PLAIIIN_TIMED_SCENES
+        // A change made just before a timed start (brightness, then the scene
+        // within 100 ms) goes out before kind 1 and kind 3: after them its
+        // snapshot or tunes would end the members' new runs, and its new seq
+        // would cancel the kind-3 copies. A snapshot asked for by a run's end
+        // alone is dropped instead: this start replaces that end.
+        if (s_timed_pending) {
+            swarm_drop_run_end();
+            bool flushed = false;
+            if (s_tx_pending) {
+                s_tx_pending = false;
+                swarm_broadcast_snapshot();
+                flushed = true;
+            }
+            if (s_params_pending) {
+                char name[SW_MAX_NAME_LEN + 1];
+                taskENTER_CRITICAL(&s_ext_lock);
+                memcpy(name, s_params_name, sizeof(name));
+                s_params_pending = false;
+                taskEXIT_CRITICAL(&s_ext_lock);
+                if (flushed) vTaskDelay(pdMS_TO_TICKS(30));
+                swarm_broadcast_params(name);
+                flushed = true;
+            }
+            if (flushed) vTaskDelay(pdMS_TO_TICKS(30));   // one frame out before the next
+        }
+#endif
 
         // Scene first: peers then activate their own copy, and the v1
         // snapshot that follows finds them already showing it.
