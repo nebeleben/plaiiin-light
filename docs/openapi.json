@@ -2286,7 +2286,7 @@
       "get": {
         "operationId": "getDebugWrites",
         "summary": "Write counters (tests)",
-        "description": "NVS writes and file writes since boot, so a test can check that a running timed scene writes nothing. Only on lamps with `timedScenes`. Role: admin.",
+        "description": "NVS writes and file writes since boot, so a test can check that a running timed scene writes nothing; and how far the effect a timed scene has put up runs behind the timeline's clock. Only on lamps with `timedScenes`. Role: admin.",
         "tags": [
           "system"
         ],
@@ -2303,11 +2303,17 @@
                     },
                     "files": {
                       "type": "integer"
+                    },
+                    "effectLag": {
+                      "type": "integer",
+                      "nullable": true,
+                      "description": "While a timed scene has an effect up: ms that effect's own clock is behind the one the timeline gave it (within the clock's 10 ms tick). null otherwise."
                     }
                   },
                   "required": [
                     "nvs",
-                    "files"
+                    "files",
+                    "effectLag"
                   ]
                 }
               }

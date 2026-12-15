@@ -52,6 +52,6 @@ void sr_resume_content(run_state_t *r, const char *scene);
 bool sr_tunes(run_state_t *r, const tl_state_t *st);
 void sr_record_tunes(run_state_t *r, int n);
 // Puts the look's content up. True at a cut (the content changed).
-bool sr_put_content(run_state_t *r, const tl_state_t *st, bool lit, const char *scene);
+bool sr_put_content(run_state_t *r, const tl_state_t *st, bool lit, const char *scene, int64_t at_ms);
 
 #endif

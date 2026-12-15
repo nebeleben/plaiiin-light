@@ -61,10 +61,14 @@ static plbc_program_t *s_active_prog = NULL;
  * re-base of the running effect's clock, and tunes to apply once the program
  * is loaded. Guarded by s_lock. */
 static bool     s_start_clocked = false;
-static uint32_t s_start_elapsed = 0, s_start_seed = 0;
+static uint32_t s_start_seed = 0;
 static bool     s_clock_pending = false;
-static uint32_t s_clock_elapsed = 0, s_clock_seed = 0;
-static uint32_t s_clock_base = 0;   /* esp_log_timestamp() at which `time` is 0 */
+static uint32_t s_clock_seed = 0;
+/* esp_log_timestamp() at which `time` is 0. A timed scene sets it when it
+ * asks (start_task, js_player_set_clock), and the task takes it from here:
+ * worked out when the program had loaded, or at the next frame, the effect
+ * ran behind by that long, a different time on every lamp. */
+static uint32_t s_clock_base = 0;
 static char    *s_pending_params = NULL;
 
 /* Latest base color, fed into per-pixel shader as base.r/g/b. */
@@ -254,10 +258,11 @@ static void player_task(void *arg)
     rt.play_start_full_ms = esp_log_timestamp();
     if (s_start_clocked) {   /* a timed scene gives the effect's clock and seed */
         rt.play_start_ms = s_start_seed & 0xFFFFFFu;
-        rt.play_start_full_ms -= s_start_elapsed;
+        rt.play_start_full_ms = s_clock_base;   /* as asked, not as loaded */
+    } else if (!s_clock_pending) {
+        s_clock_base = rt.play_start_full_ms;
     }
     rt.now_ms = 0;
-    s_clock_base = rt.play_start_full_ms;
     if (s_pending_params) {
         plbc_apply_params_json(prog, s_pending_params, strlen(s_pending_params));
         free(s_pending_params);
@@ -278,8 +283,7 @@ static void player_task(void *arg)
         if (s_clock_pending) {
             s_clock_pending = false;
             rt.play_start_ms = s_clock_seed & 0xFFFFFFu;
-            rt.play_start_full_ms = esp_log_timestamp() - s_clock_elapsed;
-            s_clock_base = rt.play_start_full_ms;
+            rt.play_start_full_ms = s_clock_base;   /* as asked, not as of this frame */
         }
         xSemaphoreGive(s_lock);
         rt.frame_idx = frame_idx;
@@ -381,6 +385,7 @@ esp_err_t js_player_validate(const char *source, const char **err_out)
 static esp_err_t start_task(int fps, bool clocked, uint32_t elapsed_ms, uint32_t seed,
                             const char *params_json)
 {
+    uint32_t called = esp_log_timestamp();   /* elapsed_ms is the clock now, not once the old task has gone */
     js_player_stop();
     /* Never a second player task: the old one still reads s_current_name and
      * the shared state. It has been told to stop and goes on its own; until
@@ -391,9 +396,8 @@ static esp_err_t start_task(int fps, bool clocked, uint32_t elapsed_ms, uint32_t
     s_fps = fps > 0 ? fps : JS_DEFAULT_FPS;
     fps_reset();
     s_start_clocked = clocked;
-    s_start_elapsed = elapsed_ms;
     s_start_seed = seed;
-    s_clock_base = esp_log_timestamp() - (clocked ? elapsed_ms : 0);   /* until the task sets it */
+    s_clock_base = called - (clocked ? elapsed_ms : 0);   /* not clocked: until the task sets it */
     s_clock_pending = false;
     free(s_pending_params);
     s_pending_params = params_json ? strdup(params_json) : NULL;
@@ -430,10 +434,9 @@ esp_err_t js_player_start_at(int fps, uint32_t elapsed_ms, uint32_t seed, const 
 void js_player_set_clock(uint32_t elapsed_ms, uint32_t seed)
 {
     xSemaphoreTake(s_lock, portMAX_DELAY);
-    s_clock_elapsed = elapsed_ms;
     s_clock_seed = seed;
     s_clock_pending = true;
-    s_clock_base = esp_log_timestamp() - elapsed_ms;   /* until the next frame sets it */
+    s_clock_base = esp_log_timestamp() - elapsed_ms;   /* the next frame takes it */
     xSemaphoreGive(s_lock);
 }
 

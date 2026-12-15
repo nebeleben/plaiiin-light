@@ -619,6 +619,66 @@ def test_failed_takeover_leaves_no_scene_current(lamp, scenes, effects, on):
     assert s["timeline"] is None and s["scene"] is None, s
 
 
+def _writes(lamp):
+    """NVS and file writes since boot."""
+    r = lamp.get("/api/debug/writes")
+    assert r.status_code == 200, r.text
+    return {k: r.json()[k] for k in ("nvs", "files")}
+
+
+def _effect_lag(lamp):
+    """ms the running effect's clock is behind the timeline's (None: no effect up)."""
+    r = lamp.get("/api/debug/writes")
+    assert r.status_code == 200, r.text
+    return r.json()["effectLag"]
+
+
+def test_an_effect_put_up_by_a_run_is_on_the_timelines_clock(lamp, scenes, on):
+    """An effect a timed scene puts up runs on the timeline's clock from the
+    first frame, so the same effect is at the same place on every lamp. It
+    once took its clock when it had loaded (about 45 ms late at a cue that
+    cuts to a script effect, after the one before had stopped) or at its next
+    frame (up to 57 ms late when it was already running). The effect's clock
+    counts in 10 ms ticks, so up to that much either way is nothing."""
+    names = lamp.get("/api/js").json()["scripts"]
+    script = next((n for n in ("blaze", "shootingstar", "count") if n in names), None)
+    other = next((n for n in ("fire", "dynfire") if n in names), None)
+    if not script or not other:
+        pytest.skip("the lamp needs a script effect and a built-in one")
+    limit = 15
+    for i in range(3):
+        # at the start of the run
+        lamp.post("/api/stop")
+        time.sleep(0.4)
+        assert scenes.put("tl-lag", {"script": script, "cues": [{"at": 30, "script": script}]}).status_code == 200
+        _activate(lamp, "tl-lag")
+        time.sleep(1.2)
+        lag = _effect_lag(lamp)
+        assert lag is not None and abs(lag) <= limit, (i, "at the start", lag)
+        # at a cue that cuts to it from another effect
+        lamp.post("/api/stop")
+        time.sleep(0.4)
+        doc = {"script": other, "cues": [{"at": 1.5, "script": script}, {"at": 30, "script": script}]}
+        assert scenes.put("tl-lag", doc).status_code == 200
+        _activate(lamp, "tl-lag")
+        time.sleep(2.8)
+        assert _state(lamp)["current"] == script
+        lag = _effect_lag(lamp)
+        assert lag is not None and abs(lag) <= limit, (i, "at a cue", lag)
+        # the scene names the effect that is already running: its clock is set
+        lamp.post("/api/stop")
+        time.sleep(0.4)
+        assert lamp.post("/api/play", json={"file": other}).status_code == 200
+        time.sleep(0.8)
+        assert scenes.put("tl-lag", {"script": other, "cues": [{"at": 30, "script": other}]}).status_code == 200
+        _activate(lamp, "tl-lag")
+        time.sleep(1.2)
+        lag = _effect_lag(lamp)
+        assert lag is not None and abs(lag) <= limit, (i, "already running", lag)
+    lamp.post("/api/stop")
+    assert _effect_lag(lamp) is None
+
+
 def test_no_writes_during_a_run(lamp, scenes, effects, on):
     a, b = effects
     doc = {"script": a, "brightness": 40, "loop": 6,
@@ -626,12 +686,11 @@ def test_no_writes_during_a_run(lamp, scenes, effects, on):
     assert scenes.put("tl-writes", doc).status_code == 200
     _activate(lamp, "tl-writes")
     time.sleep(1)
-    first = lamp.get("/api/debug/writes")
-    assert first.status_code == 200, first.text
+    first = _writes(lamp)
     time.sleep(20)
-    second = lamp.get("/api/debug/writes").json()
+    second = _writes(lamp)
     assert _state(lamp)["timeline"] is not None
-    assert second == first.json(), (first.json(), second)
+    assert second == first, (first, second)
 
 
 def test_cues_stay_on_time_across_effect_switches(lamp, scenes, kept):
@@ -962,12 +1021,12 @@ def test_reboot_resumes_a_loop_with_its_cap(lamp, scenes, effects, kept):
         assert abs(diff) <= 0.3, ("not at the clock position", s["timeline"], now)
     while lamp.get("/api/health").json()["uptime"] < 25:   # boot_guard writes once, 10 s after boot is done
         time.sleep(1)
-    first = lamp.get("/api/debug/writes").json()
+    first = _writes(lamp)
     states = [s for _, s in _timed_watch(lamp, time.time() + 10.5, every=0.5)]
     assert all(s["timeline"] is not None for s in states)
     assert all(s["brightness"] <= 60 for s in states), [s["brightness"] for s in states]
     assert any(s["brightness"] == 60 for s in states), "the 200 cue lands at the cap"
-    assert lamp.get("/api/debug/writes").json() == first, "a resumed loop writes nothing"
+    assert _writes(lamp) == first, "a resumed loop writes nothing"
 
 
 def test_reboot_ends_a_run_once_with_its_final_look(lamp, scenes, effects, kept):
@@ -1005,6 +1064,6 @@ def test_reboot_while_waiting_starts_nothing(lamp, scenes, kept):
         s = _state(lamp)
         assert s["timeline"] is None and s["brightness"] == 80, s
         time.sleep(1)
-    first = lamp.get("/api/debug/writes").json()
+    first = _writes(lamp)
     time.sleep(10)
-    assert lamp.get("/api/debug/writes").json() == first, "nothing is written after such a boot"
+    assert _writes(lamp) == first, "nothing is written after such a boot"

@@ -50,11 +50,15 @@ static volatile bool     s_running = false;
 static const hardcoded_effect_t *s_eff = NULL;
 static int               s_fps_target = 0;
 static char              s_current_name[64] = {0};
-/* Timed scenes: where the effect's clock starts, a pending re-base of it, and
- * tunes to apply once the effect has initialised. Guarded by s_lock. */
-static uint32_t          s_start_elapsed = 0;
+/* Timed scenes: the effect's clock, a pending re-base of it, and tunes to
+ * apply once the effect has initialised. Guarded by s_lock.
+ * s_clock_base: esp_log_timestamp() at which the effect's clock is 0. A timed
+ * scene sets it when it asks (start_at, set_clock) and the task takes it from
+ * here: worked out when the effect had initialised, or at the next frame, the
+ * effect ran behind by that long, a different time on every lamp. */
+static bool              s_start_clocked = false;
 static bool              s_clock_pending = false;
-static uint32_t          s_clock_elapsed = 0;
+static uint32_t          s_clock_base = 0;
 static char             *s_start_params = NULL;
 
 /* Rolling fps window — same shape as js_player's. */
@@ -169,7 +173,8 @@ static void hc_player_task(void *arg)
     xSemaphoreTake(s_lock, portMAX_DELAY);
     char *start_params = s_start_params;
     s_start_params = NULL;
-    uint32_t play_start_ms = esp_log_timestamp() - s_start_elapsed;
+    uint32_t play_start_ms = s_start_clocked || s_clock_pending ? s_clock_base : esp_log_timestamp();
+    s_clock_base = play_start_ms;
     xSemaphoreGive(s_lock);
     if (start_params) {
         /* after init: init restores the saved tunes, these go on top */
@@ -187,7 +192,7 @@ static void hc_player_task(void *arg)
         xSemaphoreTake(s_lock, portMAX_DELAY);
         if (s_clock_pending) {
             s_clock_pending = false;
-            play_start_ms = esp_log_timestamp() - s_clock_elapsed;
+            play_start_ms = s_clock_base;   /* as asked, not as of this frame */
         }
         xSemaphoreGive(s_lock);
         uint32_t now_full = esp_log_timestamp();
@@ -227,14 +232,24 @@ static void hc_player_task(void *arg)
     vTaskDelete(NULL);
 }
 
+static esp_err_t start(const hardcoded_effect_t *eff, int fps, bool clocked,
+                       uint32_t elapsed_ms, const char *params_json);
+
 esp_err_t hardcoded_runtime_start(const hardcoded_effect_t *eff, int fps)
 {
-    return hardcoded_runtime_start_at(eff, fps, 0, NULL);
+    return start(eff, fps, false, 0, NULL);   /* its clock starts with its first frame */
 }
 
 esp_err_t hardcoded_runtime_start_at(const hardcoded_effect_t *eff, int fps,
                                      uint32_t elapsed_ms, const char *params_json)
 {
+    return start(eff, fps, true, elapsed_ms, params_json);
+}
+
+static esp_err_t start(const hardcoded_effect_t *eff, int fps, bool clocked,
+                       uint32_t elapsed_ms, const char *params_json)
+{
+    uint32_t called = esp_log_timestamp();   /* elapsed_ms is the clock now, not once the old task has gone */
     if (!eff) return ESP_ERR_INVALID_ARG;
     if (!s_lock) {
         s_lock = xSemaphoreCreateMutex();
@@ -247,7 +262,8 @@ esp_err_t hardcoded_runtime_start_at(const hardcoded_effect_t *eff, int fps,
     if (s_task != NULL) return ESP_ERR_TIMEOUT;
 
     xSemaphoreTake(s_lock, portMAX_DELAY);
-    s_start_elapsed = elapsed_ms;
+    s_start_clocked = clocked;
+    s_clock_base = called - elapsed_ms;   /* not clocked: until the task sets it */
     s_clock_pending = false;
     free(s_start_params);
     s_start_params = params_json ? strdup(params_json) : NULL;
@@ -275,9 +291,18 @@ void hardcoded_runtime_set_clock(uint32_t elapsed_ms)
 {
     if (!s_lock) return;
     xSemaphoreTake(s_lock, portMAX_DELAY);
-    s_clock_elapsed = elapsed_ms;
     s_clock_pending = true;
+    s_clock_base = esp_log_timestamp() - elapsed_ms;   /* the next frame takes it */
     xSemaphoreGive(s_lock);
+}
+
+bool hardcoded_runtime_clock_ms(uint32_t *ms)
+{
+    if (!s_lock || !s_running) return false;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    *ms = esp_log_timestamp() - s_clock_base;
+    xSemaphoreGive(s_lock);
+    return true;
 }
 
 void hardcoded_runtime_stop(void)

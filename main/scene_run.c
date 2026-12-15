@@ -135,9 +135,11 @@ static bool shows_colour(bool lit)
     return strcmp(mode, "api") == 0 && ws_server_get_mode() != LAMP_MODE_STREAM;
 }
 
-// One step at position pos_ms, under s_lock. True when MQTT state should be
-// published: at a cut, and when a glide has ended.
-static bool step(int64_t pos_ms)
+// One step at position pos_ms, under s_lock; at_ms is the lamp timer when
+// that position was taken (an effect put up gets its clock from there, not
+// from when the step reaches it). True when MQTT state should be published:
+// at a cut, and when a glide has ended.
+static bool step(int64_t pos_ms, int64_t at_ms)
 {
     tl_state_t *st = &s_run->st;
     tl_eval(s_doc, s_doc->loop_ms ? NULL : &s_run->base, pos_ms, st);
@@ -170,7 +172,7 @@ static bool step(int64_t pos_ms)
     }
     // Content after colour and brightness: what it puts up shows them at once.
     if (st->content != TL_KEEP) {
-        if (sr_put_content(s_run, st, lit, s_name)) cut = true;
+        if (sr_put_content(s_run, st, lit, s_name, at_ms)) cut = true;
     } else if (switched_on) {
         sr_resume_content(s_run, s_name);
     }
@@ -250,12 +252,13 @@ static bool run_step(int32_t *next_ms)
     bool first = !s_begun;
     if (first) begin();
     tl_pos_t p = position();
-    bool publish = step(p.pos_ms);
+    int64_t at = sr_timer_ms();
+    bool publish = step(p.pos_ms, at);
     if (s_on) {   // "on": true, once the look is in place; announced to no one but MQTT
         s_on = false;
         if (!led_control_is_on()) led_control_power(true);
         light_api_persist_power(true);
-        step(p.pos_ms);   // the content goes up now that the lamp is lit
+        step(p.pos_ms, at);   // the content goes up now that the lamp is lit
         publish = true;
     }
     if (first) save_start();
@@ -534,12 +537,32 @@ void scene_run_wake(void)
 }
 
 // GET /api/debug/writes (admin) -> {"nvs":n,"files":n} since boot.
+// A timed scene with an effect up: how far the effect's own clock is behind
+// the one the timeline gave it, in ms. An effect once set its clock only when
+// it had loaded and ran behind by its load time, a different one on every
+// lamp. The effect's clock counts in ticks, so up to 10 ms is nothing.
+static bool effect_lag_ms(int32_t *lag)
+{
+    if (!s_lock) return false;
+    bool ok = false;
+    uint32_t clock = 0;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    if (s_active && s_run && s_run->ap.content_up && s_run->ap.look.content == TL_SCRIPT && js_api_clock_ms(&clock)) {
+        *lag = (int32_t)(sr_timer_ms() - s_run->ap.origin_ms) - (int32_t)clock;
+        ok = true;
+    }
+    xSemaphoreGive(s_lock);
+    return ok;
+}
+
 static esp_err_t writes_handler(httpd_req_t *req)
 {
     if (pairing_http_check(req, PL_ROLE_ADMIN) != ESP_OK) return ESP_FAIL;
-    char body[64];
-    snprintf(body, sizeof(body), "{\"nvs\":%lu,\"files\":%lu}",
-             (unsigned long)scene_run_nvs_writes, (unsigned long)scene_run_file_writes);
+    char body[96], lag_json[16] = "null";
+    int32_t lag;
+    if (effect_lag_ms(&lag)) snprintf(lag_json, sizeof(lag_json), "%ld", (long)lag);
+    snprintf(body, sizeof(body), "{\"nvs\":%lu,\"files\":%lu,\"effectLag\":%s}",
+             (unsigned long)scene_run_nvs_writes, (unsigned long)scene_run_file_writes, lag_json);
     httpd_resp_set_type(req, "application/json");
     httpd_resp_sendstr(req, body);
     return ESP_OK;

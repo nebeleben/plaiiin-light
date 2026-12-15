@@ -259,8 +259,12 @@ unchanged.
   not in a glide, not in the look it saves, and not after a restart.
 
 `GET /api/debug/writes` (admin, lamps with `timedScenes`) answers
-`{"nvs": <count>, "files": <count>}`: NVS and file writes since boot, for
-tests that check a run writes nothing.
+`{"nvs": <count>, "files": <count>, "effectLag": <ms>|null}`: NVS and file
+writes since boot, for tests that check a run writes nothing; and, while a
+timed scene has an effect up, how many ms that effect's own clock is behind
+the one the timeline gave it (`null` otherwise). An effect takes its clock
+from the moment the timeline asks, not from when it has loaded, so this
+stays within the effect clock's 10 ms tick.
 
 #### Starting a scene (`startAt`, `on`)
 

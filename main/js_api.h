@@ -68,6 +68,9 @@ void js_api_halt(void);
 esp_err_t js_api_start_at(const char *name, uint32_t elapsed_ms, uint32_t seed, const char *params_json);
 /** Set the running effect's clock (and seed) without restarting it. */
 void js_api_set_clock(uint32_t elapsed_ms, uint32_t seed);
+/** The running effect's clock now, in ms; false when nothing plays. Built
+ *  only with CONFIG_PLAIIIN_TIMED_SCENES. */
+bool js_api_clock_ms(uint32_t *ms);
 /** Apply {"name":value,...} to effect `name` while it runs, without saving. */
 void js_api_params_live(const char *name, const char *json);
 /** True when the running effect `name` declares tune `param` as a switch. */

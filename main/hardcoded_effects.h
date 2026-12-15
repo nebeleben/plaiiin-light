@@ -90,6 +90,8 @@ esp_err_t   hardcoded_runtime_start_at(const hardcoded_effect_t *eff, int fps,
                                        uint32_t elapsed_ms, const char *params_json);
 /* Sets the running effect's clock without restarting it. */
 void        hardcoded_runtime_set_clock(uint32_t elapsed_ms);
+/* The running effect's clock now, in ms; false when nothing runs. */
+bool        hardcoded_runtime_clock_ms(uint32_t *ms);
 void        hardcoded_runtime_stop(void);
 bool        hardcoded_runtime_is_running(void);
 const char *hardcoded_runtime_current_name(void);

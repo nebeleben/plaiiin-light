@@ -892,16 +892,19 @@ void js_api_halt(void)
 
 esp_err_t js_api_start_at(const char *name, uint32_t elapsed_ms, uint32_t seed, const char *params_json)
 {
+    // elapsed_ms is the effect's clock now: the time the other player takes
+    // to stop goes on top, or the effect would run behind by it.
+    uint32_t called = esp_log_timestamp();
     const hardcoded_effect_t *hc = hardcoded_effect_find(name);
     if (hc) {
         js_player_stop();
         js_player_set_current_name(NULL);
-        return hardcoded_runtime_start_at(hc, JS_DEFAULT_FPS, elapsed_ms, params_json);
+        return hardcoded_runtime_start_at(hc, JS_DEFAULT_FPS, elapsed_ms + (esp_log_timestamp() - called), params_json);
     }
     if (!js_storage_bc_exists(name)) return ESP_ERR_NOT_FOUND;
     hardcoded_runtime_stop();
     js_player_set_current_name(name);
-    return js_player_start_at(JS_DEFAULT_FPS, elapsed_ms, seed, params_json);
+    return js_player_start_at(JS_DEFAULT_FPS, elapsed_ms + (esp_log_timestamp() - called), seed, params_json);
 }
 
 void js_api_set_clock(uint32_t elapsed_ms, uint32_t seed)
@@ -909,6 +912,13 @@ void js_api_set_clock(uint32_t elapsed_ms, uint32_t seed)
     if (hardcoded_runtime_is_running()) hardcoded_runtime_set_clock(elapsed_ms);
     else js_player_set_clock(elapsed_ms, seed);
 }
+
+#ifdef CONFIG_PLAIIIN_TIMED_SCENES
+bool js_api_clock_ms(uint32_t *ms)
+{
+    return hardcoded_runtime_is_running() ? hardcoded_runtime_clock_ms(ms) : js_player_clock_ms(ms);
+}
+#endif
 
 void js_api_params_live(const char *name, const char *json)
 {

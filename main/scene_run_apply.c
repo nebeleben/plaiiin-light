@@ -235,14 +235,15 @@ void sr_record_tunes(run_state_t *r, int n)
     r->ap.look.n_params = (uint8_t)n;
 }
 
-// Puts the look's content up. True at a cut (the content changed).
-bool sr_put_content(run_state_t *r, const tl_state_t *st, bool lit, const char *scene)
+// Puts the look's content up; `st` is the look at lamp timer at_ms. True at a
+// cut (the content changed).
+bool sr_put_content(run_state_t *r, const tl_state_t *st, bool lit, const char *scene, int64_t at_ms)
 {
     const char *name = st->content == TL_IMAGE ? st->image : st->script;
     if (st->content != TL_API && missing(st->content, name)) return false;
     bool same = r->ap.look.content == st->content &&
                 (st->content == TL_API || strcmp(st->content == TL_IMAGE ? r->ap.look.image : r->ap.look.script, name) == 0);
-    int64_t origin = sr_timer_ms() - st->content_since_ms;
+    int64_t origin = at_ms - st->content_since_ms;   // lamp timer at the effect's time 0
     bool started = false;
 
     if (st->content == TL_SCRIPT) {
@@ -255,7 +256,7 @@ bool sr_put_content(run_state_t *r, const tl_state_t *st, bool lit, const char *
         if (reclock && lit && script_set_back(name, st->content_since_ms)) running = false;
         if (running) {
             if (reclock) {
-                js_api_set_clock((uint32_t)st->content_since_ms, seed_for(scene, st->content_cue));
+                js_api_set_clock((uint32_t)(sr_timer_ms() - origin), seed_for(scene, st->content_cue));
                 r->ap.origin_ms = origin;
             }
             r->ap.content_up = true;
@@ -266,7 +267,7 @@ bool sr_put_content(run_state_t *r, const tl_state_t *st, bool lit, const char *
             int n = st->n_params;
             sr_tunes(r, st);
             const char *pj = n > 0 && sr_params_json(r, r->vals, n) ? r->json : NULL;
-            if (js_api_start_at(name, (uint32_t)st->content_since_ms, seed_for(scene, st->content_cue), pj) != ESP_OK) {
+            if (js_api_start_at(name, (uint32_t)(sr_timer_ms() - origin), seed_for(scene, st->content_cue), pj) != ESP_OK) {
                 note_missing(scene, TL_SCRIPT, name);
                 return false;
             }
