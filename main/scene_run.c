@@ -136,6 +136,22 @@ static void note_missing(tl_content_t kind, const char *name)
              kind == TL_SCRIPT ? "effect" : "image", name);
 }
 
+// 0 when the look's effect or image is on the lamp (or it has none), else the
+// HTTP status a plain scene answers with.
+static int check_content(const tl_look_t *l, const char **why)
+{
+    if (l->content == TL_SCRIPT && !effect_exists(l->script)) { *why = "no such script"; return 404; }
+    if (l->content != TL_IMAGE) return 0;
+    int w = 0, h = 0; uint8_t *buf = NULL; size_t len = 0;
+    if (image_store_load(l->image, &w, &h, &buf, &len) != ESP_OK) { *why = "no such image"; return 404; }
+    free(buf);
+    if (w != led_control_get_logical_w() || h != led_control_get_logical_h()) {
+        *why = "image geometry mismatch";
+        return 400;
+    }
+    return 0;
+}
+
 // ---------- lasting state ---------------------------------------------------
 
 static bool save_image(const char *name)
@@ -208,6 +224,54 @@ static bool effect_running(const char *name)
 {
     const char *cur = js_api_current_name();
     return js_api_is_running() && cur && strcmp(cur, name) == 0;
+}
+
+// The lamp shows a solid colour: content the run put up in api mode, or, while
+// the run has put no content up, the lamp's own mode is api.
+static bool shows_colour(bool lit)
+{
+    if (!lit) return false;
+    if (s_ap.look.content == TL_API) return s_ap.content_up;
+    if (s_ap.look.content != TL_KEEP) return false;
+    char mode[16];
+    light_api_get_persistent_mode(mode, sizeof(mode));
+    return strcmp(mode, "api") == 0 && ws_server_get_mode() != LAMP_MODE_STREAM;
+}
+
+// Switched on while the look keeps the content: what showed comes back, the
+// way a plain power-on brings it back, without its writes and announcements.
+static void resume_content(void)
+{
+    char mode[16];
+    switch (s_ap.look.content) {
+    case TL_SCRIPT:   // put up by an earlier cue: again on its clock, with its tunes
+        if (!effect_running(s_ap.look.script)) {
+            const char *pj = s_ap.look.n_params && params_json(s_ap.look.params, s_ap.look.n_params) ? s_json : NULL;
+            js_api_start_at(s_ap.look.script, (uint32_t)(timer_ms() - s_ap.origin_ms), seed_for(s_ap.cue), pj);
+        }
+        break;
+    case TL_IMAGE:
+        show_image(s_ap.look.image, true);
+        break;
+    case TL_API:
+        paint_solid();
+        break;
+    default:          // the lamp's own content
+        light_api_get_persistent_mode(mode, sizeof(mode));
+        if (ws_server_get_mode() == LAMP_MODE_STREAM) break;
+        if (strcmp(mode, "js") == 0) {
+            char name[TL_NAME_CAP] = {0};
+            config_get_str_or(CONFIG_KEY_CURRENT_JS, name, sizeof(name), "");
+            if (name[0] && !effect_running(name))
+                js_api_start_at(name, 0, esp_log_timestamp() & 0xFFFFFFu, NULL);
+        } else if (strcmp(mode, "frame") == 0) {
+            frame_store_display();
+        } else if (s_ap.look.has_color) {
+            paint_solid();   // the run's colour (the lamp may have changed it while dark)
+        }
+        break;
+    }
+    s_ap.content_up = true;
 }
 
 // The tunes of the look into s_vals (a switch at its target, never in between).
@@ -306,7 +370,8 @@ static bool step(int64_t pos_ms)
         cut = true;
     }
     bool lit = led_control_is_on();
-    if (lit && !s_ap.lit) s_ap.content_up = false;   // switched on: put the content up again
+    bool switched_on = lit && !s_ap.lit;
+    if (switched_on) s_ap.content_up = false;   // put the content up again
     s_ap.lit = lit;
 
     if (st->has_brightness && (!s_ap.look.has_brightness || s_ap.look.brightness != st->brightness)) {
@@ -319,11 +384,15 @@ static bool step(int64_t pos_ms)
         js_player_set_base_color(st->color[0], st->color[1], st->color[2]);
         memcpy(s_ap.look.color, st->color, 3);
         s_ap.look.has_color = true;
-        if (s_ap.look.content == TL_API && s_ap.content_up) paint_solid();
+        if (shows_colour(lit)) paint_solid();
         changed = true;
     }
     // Content after colour and brightness: what it puts up shows them at once.
-    if (st->content != TL_KEEP && put_content(st, lit)) cut = true;
+    if (st->content != TL_KEEP) {
+        if (put_content(st, lit)) cut = true;
+    } else if (switched_on) {
+        resume_content();
+    }
     if (st->content == TL_SCRIPT && s_ap.look.content == TL_SCRIPT && s_ap.content_up &&
         strcmp(s_ap.look.script, st->script) == 0 && tunes(st) && params_json(s_vals, st->n_params)) {
         js_api_params_live(st->script, s_json);
@@ -425,6 +494,10 @@ int scene_run_start(const char *name, tl_doc_t *doc, const scene_run_opts_t *opt
 {
     (void)opts;   // startAt, "on" and the brightness cap are not played yet
     if (!s_lock || !s_task) { free(doc); *why = "player not running"; return 500; }
+    // The start look's content must be on the lamp, as for a plain scene (a
+    // cue's missing content is skipped while playing). Refused: nothing starts.
+    int st = check_content(&doc->start, why);
+    if (st) { free(doc); return st; }
     time_sync_status_t ts;
     time_sync_get_status(&ts);
     info->clock = doc->loop_ms > 0 && ts.synced;

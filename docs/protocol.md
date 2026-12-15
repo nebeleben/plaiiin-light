@@ -196,7 +196,10 @@ cue's time. A loop runs at `unix time mod loop` when the lamp has the time
 (`GET /api/ntp` synced), otherwise from the activation, like a scene that runs
 once. An effect started by the timeline gets its `time` from the timeline and
 its seed from the scene and the cue. A cue naming an effect or image the lamp
-does not have is skipped; the rest of it still applies.
+does not have is skipped; the rest of it still applies. The start look's own
+effect or image must be on the lamp: if it is not, activation answers `404`
+(`no such script` / `no such image`) exactly like a plain scene and starts
+nothing — no run, nothing saved, the current scene unchanged.
 
 - While it runs, `GET /api/state` reports
   `"timeline": {"pos": <s, one decimal>, "len": <s>, "loop": bool, "waiting": bool}`

@@ -2587,7 +2587,7 @@
       "post": {
         "operationId": "activateScene",
         "summary": "Activate a scene",
-        "description": "Applies the scene in the correct order (content, params, brightness, power, then colour) using the lamp's normal fades; persists, and mirrors to MQTT/swarm like manual control. Prefer this over issuing the individual calls yourself. Role: user.",
+        "description": "Applies the scene in the correct order (content, params, brightness, power, then colour) using the lamp's normal fades; persists, and mirrors to MQTT/swarm like manual control. Prefer this over issuing the individual calls yourself. A scene with a timeline starts a run (see `State.timeline`); its start look's effect or image must be on the lamp, otherwise 404 (`no such script` / `no such image`) and nothing starts, while a cue's missing effect or image is skipped. Errors: 404 `no such scene`, `no such script`, `no such image`. Role: user.",
         "responses": {
           "200": {
             "description": "OK",

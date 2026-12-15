@@ -419,12 +419,14 @@ int scene_api_activate(const char *name, const char **why)
     cJSON *doc = cJSON_Parse(json);
     free(json);
     if (!doc) { *why = "scene is corrupt"; return 500; }
-    scene_run_stop();   // another scene takes over (the same one starts again)
     int st = -1;
 #ifdef CONFIG_PLAIIIN_TIMED_SCENES
-    st = start_timed(name, doc, why);
+    st = start_timed(name, doc, why);   // ends a running one itself; refused: nothing changes
 #endif
-    if (st < 0) st = apply_scene(doc, why);
+    if (st < 0) {
+        scene_run_stop();   // a plain scene takes over
+        st = apply_scene(doc, why);
+    }
     cJSON_Delete(doc);
     if (st) return st;
     cur_set(name);
