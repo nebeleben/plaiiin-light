@@ -38,6 +38,14 @@ void scene_api_end(void);
  *  current scene). Used by the timed-scene player when a run ends. */
 void scene_api_set_current(const char *name);
 
+/** A scene packet from the swarm (lamps with the timed-scene player only):
+ *  timed false (kind 1, the name) activates a plain scene and leaves a timed
+ *  one alone; timed true (kind 3) starts a timed scene at start_at_ms (unix
+ *  ms; 0 or no clock here = at once), switched on when `on`, and leaves a
+ *  plain one alone. No brightness cap. Returns 0 (also when nothing was to be
+ *  done) or an HTTP status with *why set. */
+int scene_api_activate_swarm(const char *name, bool timed, int64_t start_at_ms, bool on, const char **why);
+
 /** A plain scene whose startAt has come (the timed-scene player, outside its
  *  lock): activated like scene_api_activate, its brightness at most `cap`,
  *  switched on when `on` (unless the scene sets power). */

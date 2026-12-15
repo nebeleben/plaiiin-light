@@ -435,6 +435,22 @@ snapshot (the "color fallback") — no script content ever crosses the
 swarm. A power-off snapshot never restarts a stopped effect, and a
 receiver already running the named script isn't re-started.
 
+**Scenes in a swarm.** Activating a scene sends its name first (PLSW v2
+kind 1): every member that has a scene of that name activates its own copy,
+then the usual snapshot follows. A **timed scene** (lamps with
+`timedScenes`) is announced by kind 1 and then kind 3 — scene name, start
+time (unix ms, 0 = none) and the `"on": true` request — and no snapshot.
+Without a `startAt` the origin starts at now + 500 ms when it has the time
+(at once, start time 0, without it). Each member with the player starts its
+**own** timed scene of that name at that time (on arrival without the
+time); one without a scene of that name is left as it is; a member on older
+firmware ignores kind 3 and activates its copy's start look from kind 1.
+While a run plays or waits nothing it does is sent; a snapshot that arrives
+then is a manual change on a member: a different power is applied alone and
+the run goes on (unless the scene sets power), anything else is applied as
+always and ends the run. A run that ends by itself sends nothing. Byte
+layout in [`docs/protocol.md`](docs/protocol.md#extension-packets--plsw-v2-270).
+
 **NVS block** (survives OTA and USB reflash unless the `nvs` partition
 itself is skipped):
 

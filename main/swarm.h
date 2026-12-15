@@ -74,6 +74,15 @@ void swarm_notify_state(void);
  *  state mirroring. Same no-op rules as swarm_notify_state(). */
 void swarm_notify_scene(const char *name);
 
+/** Announce that timed scene `name` was just started here ("PLSW" v2 kind 3,
+ *  sent after the kind-1 name packet; lamps with the timed-scene player
+ *  only): every peer that has a timed scene of that name starts its own at
+ *  `start_at_ms` (unix ms, 0 = on arrival), switched on when `on`. A no-op
+ *  when not an active member, and on the worker task while it applies a
+ *  received packet (a start made on any other task meanwhile is still sent).
+ *  Built only with CONFIG_PLAIIIN_TIMED_SCENES. */
+void swarm_notify_timed(const char *name, int64_t start_at_ms, bool on);
+
 /** Mark the tunes of effect `name` changed (2.7.0, "PLSW" v2 params packet):
  *  the worker sends its current values ~150 ms later (coalescing a knob
  *  drag) and peers apply them to their copy of the effect. Same no-op rules

@@ -219,6 +219,12 @@ nothing — no run, nothing saved, the current scene unchanged.
   nothing lights up; switched on, the lamp shows the look for the present
   position. A scene that sets `on` itself (in the start look or a cue) is
   ended by a manual power change.
+- **In a swarm** starting a timed scene on one member starts every member's
+  own timed scene of that name at the same moment (without `startAt` the
+  origin picks now + 500 ms); a power change on any member switches all of
+  them and the runs go on, any other manual change ends the run on every
+  member, and a member without a scene of that name is left alone (see
+  [Extension packets](#extension-packets--plsw-v2-270), kind 3).
 - **Reboot and power cut.** While a run plays the lamp keeps one record in
   NVS — the scene's name and the brightness cap it was started with —
   written once at the start and erased once when the run ends (no
@@ -579,10 +585,10 @@ and HMAC rules.
 | Offset | Size | Field | Notes |
 |---|---|---|---|
 | 0 | 24 | header | magic, version `2`, swarm id, origin, seq, hop — as v1 |
-| 24 | 1 | kind | `1` = scene activated, `2` = tunes |
+| 24 | 1 | kind | `1` = scene activated, `2` = tunes, `3` = timed scene started |
 | 25 | 1 | name length (L) | `1`–`32`; in kind 1, `0` = "the scene ended" |
-| 26 | L | name | scene name (kind 1) or effect name (kind 2), ASCII, no NUL |
-| 26+L | … | body | kind 1: none. Kind 2: `count` (1 byte), then `count` × [`len` (1 byte, 1–32), param name, value as float32 LE] |
+| 26 | L | name | scene name (kinds 1 and 3) or effect name (kind 2), ASCII, no NUL |
+| 26+L | … | body | kind 1: none. Kind 2: `count` (1 byte), then `count` × [`len` (1 byte, 1–32), param name, value as float32 LE]. Kind 3: start time (8 bytes, unix ms, u64 LE; `0` = none), then flags (1 byte; bit 0 = switch on) |
 | end | 16 | HMAC | over everything before it, as v1 |
 
 - **Scene (kind 1):** sent when a scene is activated. A receiver that has a
@@ -596,6 +602,29 @@ and HMAC rules.
   changed one; a long list is split over several packets. A receiver applies
   them to its copy of the effect (stored, and live if it's playing it) and
   ignores an effect it doesn't have.
+- **Timed scene started (kind 3, lamps with `timedScenes`):** a lamp that
+  starts a [timed scene](#scenes-apiscenes) sends kind 1 with its name (a
+  member on older firmware activates its own copy's start look from that,
+  and ignores kind 3) and then kind 3 — and **no** v1 snapshot. If the
+  activation had no `startAt` and the lamp has the time, it starts the run
+  itself at now + 500 ms and sends that time, so the members can meet it;
+  a lamp without the time starts at once and sends `0`. Flag bit 0 is the
+  activation's `"on": true`. A member with the player ignores kind 1 when
+  its own scene of that name is timed; on kind 3 it starts its **own**
+  timed scene of that name at that start time, with that power request and
+  no brightness cap (a member without the time, or start time `0`: on
+  arrival). A member that has no scene of that name, or a plain one, does
+  nothing on kind 3. A scene whose start look is missing on the origin is
+  refused there (`404`) and nothing is sent. Lamps built without the player
+  send and handle no kind 3, and honour kind 1 as before, also for a timed
+  document.
+- **While a timed scene runs or waits:** the timeline sends nothing, and a
+  run that ends by itself sends nothing. A v1 snapshot that arrives then is
+  a change made by hand on a member: if its `on` differs from the lamp's,
+  the lamp applies the power alone and the run goes on (a run whose scene
+  sets power is ended by it, as by a local power change); otherwise it is
+  applied as always, which ends the run. Plain scenes are sent as before:
+  kind 1, then the snapshot.
 - **No echo:** applying a received packet never broadcasts one of its own.
 
 ## Form factors & geometry

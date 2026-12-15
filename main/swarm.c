@@ -6,6 +6,7 @@
 #include "led_control.h"
 #include "config_store.h"
 #include "scene_api.h"
+#include "scene_run.h"
 #include "wifi.h"
 #include "cJSON.h"
 
@@ -71,11 +72,18 @@ void light_api_get_persistent_mode(char *out, size_t out_len);
 //   kind 2 only, after the name:
 //       |    1 | count N
 //       |  N x | [1 len K (1-32)] [K param name] [4 float32 LE value]
+//   kind 3 only (timed scene started; lamps with the player), after the name:
+//       |    8 | start time, unix ms, LE (0 = none: start on arrival)
+//       |    1 | flags: bit 0 = switch on
 //   end |   16 | HMAC-SHA256 over everything before it, truncated
 //
 // A scene packet makes every peer that has a scene of that name activate its
 // own copy; a params packet applies the values to the peer's copy of the
 // effect (a long list is split over several packets — partial is fine).
+// A timed scene is announced by kind 1 (for members on older firmware, which
+// activate its start look) and then kind 3, never by a v1 snapshot: a member
+// with the player ignores kind 1 for a timed scene of its own and starts it
+// on kind 3, at the origin's start time.
 //
 // NOTE the HMAC-covered region INCLUDES the hop byte (offset 23) — a
 // relayer that flips hop 0->1 therefore MUST recompute the tag over the
@@ -91,6 +99,8 @@ void light_api_get_persistent_mode(char *out, size_t out_len);
 #define SW_EXT_HDR_LEN      24   // bytes before the kind byte
 #define SW_KIND_SCENE       1
 #define SW_KIND_PARAMS      2
+#define SW_KIND_TIMED       3
+#define SW_TIMED_BODY_LEN   9    // start time (8) + flags (1)
 #define SW_MAX_PARAM_NAME   32
 #define SW_ID_LEN           8    // raw bytes (16 hex chars)
 #define SW_MAC_LEN          6
@@ -168,6 +178,12 @@ static char             s_scene_name[SW_MAX_NAME_LEN + 1];
 static volatile bool    s_params_pending = false;
 static volatile int64_t s_params_pending_since_ms = 0;
 static char             s_params_name[SW_MAX_NAME_LEN + 1];
+#ifdef CONFIG_PLAIIIN_TIMED_SCENES
+static volatile bool    s_timed_pending = false;
+static char             s_timed_name[SW_MAX_NAME_LEN + 1];
+static int64_t          s_timed_start_ms;
+static bool             s_timed_on;
+#endif
 
 // Diagnostics — written only by the worker task; read from any task via
 // swarm_debug_stats(), so kept volatile for cross-task visibility.
@@ -419,6 +435,19 @@ static void swarm_apply(const swarm_snapshot_t *pkt)
 {
     s_applying = true;
 
+#ifdef CONFIG_PLAIIIN_TIMED_SCENES
+    // A running timeline sends no snapshots, so one arriving now is a change
+    // made by hand on a peer. Power differs: a power change, applied alone
+    // through the path that keeps the run (and still ends a run whose scene
+    // sets power). Otherwise a change of the look: applied as always below,
+    // which ends the run.
+    if (scene_run_active() && pkt->on != led_control_is_on()) {
+        light_api_apply_power(pkt->on);
+        s_applying = false;
+        return;
+    }
+#endif
+
     light_api_apply_power(pkt->on);
     light_api_apply_brightness(pkt->brightness);
     // In js/frame mode this updates baseColor only (by design) — see
@@ -566,6 +595,24 @@ static void swarm_broadcast_scene(const char *name)
     swarm_send_ext(buf, off);
 }
 
+#ifdef CONFIG_PLAIIIN_TIMED_SCENES
+static void swarm_broadcast_timed(const char *name, int64_t start_ms, bool on)
+{
+    if (!s_member || !s_enabled) return;
+    size_t n = strlen(name);
+    if (n == 0 || n > SW_MAX_NAME_LEN) return;
+    uint8_t buf[SW_MAX_PACKET_LEN];
+    size_t off = swarm_pack_ext_header(buf, swarm_next_seq());
+    buf[off++] = SW_KIND_TIMED;
+    buf[off++] = (uint8_t)n;
+    memcpy(buf + off, name, n); off += n;
+    uint64_t t = start_ms > 0 ? (uint64_t)start_ms : 0;
+    for (int i = 0; i < 8; i++) buf[off++] = (uint8_t)(t >> (8 * i));
+    buf[off++] = on ? 1 : 0;
+    swarm_send_ext(buf, off);
+}
+#endif
+
 // Sends the effect's CURRENT tune values (not just what changed), split over
 // as many packets as needed.
 static void swarm_broadcast_params(const char *effect)
@@ -621,10 +668,34 @@ static void swarm_apply_scene(const char *name)
     if (!scene_api_exists(name)) return;   // the v1 snapshot still mirrors the state
     s_applying = true;
     const char *why = "";
+#ifdef CONFIG_PLAIIIN_TIMED_SCENES
+    // A timed scene of ours is left alone: kind 3 starts it.
+    int st = scene_api_activate_swarm(name, false, 0, false, &why);
+#else
     int st = scene_api_activate(name, &why);
+#endif
     s_applying = false;
     if (st) ESP_LOGW(TAG, "swarm scene '%s' failed: %s", name, why);
 }
+
+#ifdef CONFIG_PLAIIIN_TIMED_SCENES
+// Kind 3: our own timed scene of that name, at the origin's start time (0, or
+// no clock here: on arrival) and with its power request. A plain scene of
+// that name was activated by the kind-1 packet already.
+static void swarm_apply_timed(const char *name, const uint8_t *body)
+{
+    uint64_t t = 0;
+    for (int i = 7; i >= 0; i--) t = (t << 8) | body[i];
+    int64_t start_ms = t <= (uint64_t)INT64_MAX ? (int64_t)t : 0;
+    bool on = (body[8] & 1) != 0;
+    if (!scene_api_exists(name)) return;   // no scene of that name: left as it is
+    s_applying = true;
+    const char *why = "";
+    int st = scene_api_activate_swarm(name, true, start_ms, on, &why);
+    s_applying = false;
+    if (st) ESP_LOGW(TAG, "swarm timed scene '%s' failed: %s", name, why);
+}
+#endif
 
 // Body after the effect name: count, then [len][name][f32] entries.
 static void swarm_apply_params(const char *effect, const uint8_t *p, size_t len)
@@ -672,7 +743,12 @@ static void swarm_handle_rx_ext(const swarm_rx_item_t *item)
     if (nlen > SW_MAX_NAME_LEN || name_at + nlen > hdr_len) return;
     if (nlen == 0 && kind != SW_KIND_SCENE) return;   // L = 0 only as "no scene"
     if (kind == SW_KIND_SCENE && name_at + nlen != hdr_len) return;   // exact length
-    if (kind != SW_KIND_SCENE && kind != SW_KIND_PARAMS) return;
+#ifdef CONFIG_PLAIIIN_TIMED_SCENES
+    if (kind == SW_KIND_TIMED && name_at + nlen + SW_TIMED_BODY_LEN != hdr_len) return;   // exact length
+    if (kind != SW_KIND_SCENE && kind != SW_KIND_PARAMS && kind != SW_KIND_TIMED) return;
+#else
+    if (kind != SW_KIND_SCENE && kind != SW_KIND_PARAMS) return;   // kind 3 too: no player here
+#endif
 
     if (s_own_mac_valid && memcmp(origin, s_own_mac, SW_MAC_LEN) == 0) return;
 
@@ -686,6 +762,10 @@ static void swarm_handle_rx_ext(const swarm_rx_item_t *item)
     name[nlen] = 0;
     if (kind == SW_KIND_SCENE) {
         swarm_apply_scene(name);
+#ifdef CONFIG_PLAIIIN_TIMED_SCENES
+    } else if (kind == SW_KIND_TIMED) {
+        swarm_apply_timed(name, d + name_at + nlen);
+#endif
     } else {
         swarm_apply_params(name, d + name_at + nlen, hdr_len - (name_at + nlen));
     }
@@ -840,6 +920,7 @@ static void swarm_worker_task(void *arg)
 
         // Scene first: peers then activate their own copy, and the v1
         // snapshot that follows finds them already showing it.
+        bool scene_sent = false;
         if (s_scene_pending) {
             char name[SW_MAX_NAME_LEN + 1];
             taskENTER_CRITICAL(&s_ext_lock);
@@ -847,7 +928,29 @@ static void swarm_worker_task(void *arg)
             s_scene_pending = false;
             taskEXIT_CRITICAL(&s_ext_lock);
             swarm_broadcast_scene(name);
+            scene_sent = true;
         }
+
+#ifdef CONFIG_PLAIIIN_TIMED_SCENES
+        // After the name packet: a member on older firmware activates the
+        // start look from that; one with the player starts the run from this.
+        // Not right behind it: ESP-NOW frames should not be sent before the
+        // previous one is out, and a lost kind 3 is not healed by any later
+        // packet. The origin's start is 500 ms ahead.
+        if (s_timed_pending) {
+            if (scene_sent) vTaskDelay(pdMS_TO_TICKS(30));
+            char name[SW_MAX_NAME_LEN + 1];
+            taskENTER_CRITICAL(&s_ext_lock);
+            memcpy(name, s_timed_name, sizeof(name));
+            int64_t start_ms = s_timed_start_ms;
+            bool on = s_timed_on;
+            s_timed_pending = false;
+            taskEXIT_CRITICAL(&s_ext_lock);
+            swarm_broadcast_timed(name, start_ms, on);
+        }
+#else
+        (void)scene_sent;
+#endif
 
         if (s_tx_pending) {
             if (now_ms() - s_tx_pending_since_ms >= 100) {
@@ -1051,6 +1154,23 @@ void swarm_notify_scene(const char *name)
     s_scene_pending = true;
     taskEXIT_CRITICAL(&s_ext_lock);
 }
+
+#ifdef CONFIG_PLAIIIN_TIMED_SCENES
+void swarm_notify_timed(const char *name, int64_t start_at_ms, bool on)
+{
+    // Quiet only for the worker's own applies (a start received over the
+    // swarm): a start made on another task while the worker applies some
+    // packet is still sent — a lost kind 3 is not healed by a later packet.
+    if (!s_member || !s_enabled || !name) return;
+    if (s_applying && xTaskGetCurrentTaskHandle() == s_worker_task_handle) return;
+    taskENTER_CRITICAL(&s_ext_lock);
+    snprintf(s_timed_name, sizeof(s_timed_name), "%s", name);
+    s_timed_start_ms = start_at_ms;
+    s_timed_on = on;
+    s_timed_pending = true;
+    taskEXIT_CRITICAL(&s_ext_lock);
+}
+#endif
 
 void swarm_notify_params(const char *name)
 {

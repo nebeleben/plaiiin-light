@@ -408,16 +408,48 @@ static uint8_t cap_of(const scene_run_opts_t *opts)
     return opts->brightness_cap >= 0 && opts->brightness_cap < 255 ? (uint8_t)opts->brightness_cap : 255;
 }
 
-#ifdef CONFIG_PLAIIIN_TIMED_SCENES
-// A timed document goes to the player; -1 = not timed, apply it as a plain scene.
-static int start_timed(const char *name, const cJSON *doc, const scene_run_opts_t *opts,
-                       scene_run_info_t *info, const char **why)
+// The scene is the current one now, and the swarm hears of it.
+static void announce(const char *name)
 {
-    if (!tl_json_has_timeline_keys(doc)) return -1;
+    cur_set(name);
+    swarm_notify_scene(name);
+    ESP_LOGI(TAG, "activated scene '%s'", name);
+}
+
+// Which scenes an activation is for: any (HTTP, buttons, MQTT), or one from
+// the swarm, whose name packet starts plain scenes and whose timed packet
+// timed ones, so a member never starts a scene twice.
+typedef enum { SCENE_ANY, SCENE_PLAIN_ONLY, SCENE_TIMED_ONLY } scene_kind_t;
+
+#ifdef CONFIG_PLAIIIN_TIMED_SCENES
+// A timed document goes to the player; -1 = not timed, apply it as a plain
+// scene; 0 also when `only` excludes the document (nothing is done then).
+// Started, it is announced: the name (for members on older firmware), then
+// the start time and power request. In a swarm a start without startAt is
+// set half a second ahead on the clock, so the members can meet it; a lamp
+// without the clock starts at once and sends start time 0. (A start from the
+// swarm takes the origin's time as it is: 0 = at once.)
+static int start_timed(const char *name, const cJSON *doc, const scene_run_opts_t *opts,
+                       scene_kind_t only, scene_run_info_t *info, const char **why)
+{
+    if (!tl_json_has_timeline_keys(doc)) return only == SCENE_TIMED_ONLY ? 0 : -1;
     tl_doc_t *tl = malloc(sizeof *tl);   // owned by the run from here
     if (!tl) { *why = "out of memory"; return 500; }
-    if (tl_from_json(doc, tl) || !tl_is_timed(tl)) { free(tl); return -1; }
-    return scene_run_start(name, tl, opts, info, why);
+    if (tl_from_json(doc, tl) || !tl_is_timed(tl)) { free(tl); return only == SCENE_TIMED_ONLY ? 0 : -1; }
+    if (only == SCENE_PLAIN_ONLY) { free(tl); return 0; }
+    scene_run_opts_t o = *opts;
+    time_sync_status_t ts;
+    time_sync_get_status(&ts);
+    if (only == SCENE_ANY && !o.has_start_at && ts.synced && swarm_is_enabled()) {
+        o.start_at_ms = ts.now_ms + 500;
+        o.has_start_at = true;
+    }
+    int st = scene_run_start(name, tl, &o, info, why);
+    if (st == 0) {
+        announce(name);
+        swarm_notify_timed(name, info->clock && o.has_start_at ? o.start_at_ms : 0, o.on);
+    }
+    return st;
 }
 
 static bool has_clock(void)
@@ -427,14 +459,6 @@ static bool has_clock(void)
     return ts.synced;
 }
 #endif
-
-// The scene is the current one now, and the swarm hears of it.
-static void announce(const char *name)
-{
-    cur_set(name);
-    swarm_notify_scene(name);
-    ESP_LOGI(TAG, "activated scene '%s'", name);
-}
 
 // A plain scene now: applied, current, announced.
 static int activate_plain(const char *name, const cJSON *doc, uint8_t cap, bool on, const char **why)
@@ -447,7 +471,8 @@ static int activate_plain(const char *name, const cJSON *doc, uint8_t cap, bool 
 
 // opts: the HTTP body's startAt and "on" and the request's brightness cap;
 // info: the answer's timed, clock and power.
-static int activate(const char *name, const scene_run_opts_t *opts, scene_run_info_t *info, const char **why)
+static int activate(const char *name, const scene_run_opts_t *opts, scene_kind_t only,
+                    scene_run_info_t *info, const char **why)
 {
     char *json = NULL;
     if (scene_store_read(name, &json, NULL) != ESP_OK) { *why = "no such scene"; return 404; }
@@ -458,11 +483,12 @@ static int activate(const char *name, const scene_run_opts_t *opts, scene_run_in
     *info = (scene_run_info_t){ false, false, sets_power ? "scene" : opts->on ? "on" : "kept" };
     int st = -1;
 #ifdef CONFIG_PLAIIIN_TIMED_SCENES
-    st = start_timed(name, doc, opts, info, why);   // ends a running one itself; refused: nothing changes
-    if (st == 0) announce(name);
+    st = start_timed(name, doc, opts, only, info, why);   // ends a running one itself; refused: nothing changes
     if (st < 0) info->clock = has_clock();
     // A plain scene whose start is ahead: the player activates it then.
     if (st < 0 && info->clock && scene_run_wait_plain(name, opts, sets_power)) st = 0;
+#else
+    (void)only;   // without the player every scene is applied as a plain one
 #endif
     if (st < 0) st = activate_plain(name, doc, cap_of(opts), opts->on, why);
     cJSON_Delete(doc);
@@ -473,8 +499,19 @@ int scene_api_activate(const char *name, const char **why)
 {
     scene_run_opts_t opts = { .start_at_ms = 0, .has_start_at = false, .on = false, .brightness_cap = -1 };
     scene_run_info_t info;
-    return activate(name, &opts, &info, why);
+    return activate(name, &opts, SCENE_ANY, &info, why);
 }
+
+#ifdef CONFIG_PLAIIIN_TIMED_SCENES
+int scene_api_activate_swarm(const char *name, bool timed, int64_t start_at_ms, bool on, const char **why)
+{
+    // No brightness cap: the swarm carries none.
+    scene_run_opts_t opts = { .start_at_ms = start_at_ms, .has_start_at = start_at_ms > 0,
+                              .on = on, .brightness_cap = -1 };
+    scene_run_info_t info;
+    return activate(name, &opts, timed ? SCENE_TIMED_ONLY : SCENE_PLAIN_ONLY, &info, why);
+}
+#endif
 
 #ifdef CONFIG_PLAIIIN_TIMED_SCENES
 void scene_api_activate_later(const char *name, uint8_t cap, bool on)
@@ -764,7 +801,7 @@ static esp_err_t scene_post_handler(httpd_req_t *req)
         opts.brightness_cap = cap < 255 ? cap : -1;
         scene_run_info_t info;
         why = "failed";
-        int st = activate(name, &opts, &info, &why);
+        int st = activate(name, &opts, SCENE_ANY, &info, &why);
         if (st) return send_err_json(req, st, why);
         char body[128];
         snprintf(body, sizeof(body),
