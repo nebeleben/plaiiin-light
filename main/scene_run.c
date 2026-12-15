@@ -47,7 +47,9 @@
 
 static const char *TAG = "scene_run";
 
-#define TASK_STACK      6144
+// Measured: at most 2228 bytes used (effect, tune, mode and power cues, saves
+// at a run's end); the rest is margin.
+#define TASK_STACK      3584
 #define TASK_PRIORITY   4
 #define CLOCK_SLACK_MS  50      // a running effect's clock this far off is set again
 #define TUNE_EPSILON    1e-4f
@@ -70,15 +72,20 @@ static bool s_first;                     // a new run's first step is due
 static volatile bool s_active;
 static char s_name[SCENE_MAX_NAME + 1];
 static tl_doc_t *s_doc;                  // owned by the run
-static tl_look_t s_base;                 // what the lamp showed when a run-once scene began
 static bool s_clock;                     // positions from the wall clock (a loop, lamp has the time)
 static int64_t s_start_ms;               // lamp timer at the start (without the clock)
-static tl_state_t s_st;                  // the look at the present position
-static applied_t s_ap;
+// The run's working state: allocated with the run and freed when it ends, so
+// the player holds this memory only while a run plays.
+typedef struct {
+    tl_state_t st;                       // the look at the present position
+    applied_t ap;                        // what the player put up last
+    tl_look_t base;                      // what the lamp showed when a run-once scene began
+    tl_param_t vals[TL_MAX_PARAMS];      // tunes being applied
+    char json[1024];                     // tunes as JSON
+} run_state_t;
+static run_state_t *s_run;
 static tl_content_t s_missing_kind;      // content found missing, logged once
 static char s_missing[TL_NAME_CAP];
-static tl_param_t s_vals[TL_MAX_PARAMS]; // tunes being applied
-static char s_json[1024];                // tunes as JSON
 
 static int64_t timer_ms(void) { return esp_timer_get_time() / 1000; }
 
@@ -111,15 +118,15 @@ static bool effect_exists(const char *name)
     return hardcoded_effect_find(name) || js_storage_bc_exists(name);
 }
 
-// {"name":value,...} into s_json; false if it does not fit.
+// {"name":value,...} into s_run->json; false if it does not fit.
 static bool params_json(const tl_param_t *p, int n)
 {
-    size_t off = (size_t)snprintf(s_json, sizeof(s_json), "{");
-    for (int i = 0; i < n && off < sizeof(s_json); i++)
-        off += (size_t)snprintf(s_json + off, sizeof(s_json) - off, "%s\"%s\":%g",
+    size_t off = (size_t)snprintf(s_run->json, sizeof(s_run->json), "{");
+    for (int i = 0; i < n && off < sizeof(s_run->json); i++)
+        off += (size_t)snprintf(s_run->json + off, sizeof(s_run->json) - off, "%s\"%s\":%g",
                                 i ? "," : "", p[i].name, (double)p[i].value);
-    if (off + 2 > sizeof(s_json)) return false;
-    memcpy(s_json + off, "}", 2);
+    if (off + 2 > sizeof(s_run->json)) return false;
+    memcpy(s_run->json + off, "}", 2);
     return true;
 }
 
@@ -170,7 +177,7 @@ static void save_look(const tl_look_t *l)
     if (l->content == TL_SCRIPT && effect_exists(l->script)) {
         config_store_set_str(CONFIG_KEY_LAMP_MODE, "js");
         config_store_set_str(CONFIG_KEY_CURRENT_JS, l->script);
-        if (l->n_params > 0 && params_json(l->params, l->n_params)) js_api_save_params(l->script, s_json);
+        if (l->n_params > 0 && params_json(l->params, l->n_params)) js_api_save_params(l->script, s_run->json);
     } else if (l->content == TL_IMAGE && save_image(l->image)) {
         config_store_set_str(CONFIG_KEY_LAMP_MODE, "frame");
         config_store_set_str(CONFIG_KEY_CUR_IMAGE, l->image);
@@ -185,10 +192,12 @@ static void save_look(const tl_look_t *l)
 // Under s_lock: the run is over; the look the lamp shows stays and is saved.
 static void end_run(void)
 {
-    save_look(&s_ap.look);
+    save_look(&s_run->ap.look);
     light_api_set_live_mode(NULL);
     free(s_doc);
     s_doc = NULL;
+    free(s_run);
+    s_run = NULL;
     s_active = false;
 }
 
@@ -231,8 +240,8 @@ static bool effect_running(const char *name)
 static bool shows_colour(bool lit)
 {
     if (!lit) return false;
-    if (s_ap.look.content == TL_API) return s_ap.content_up;
-    if (s_ap.look.content != TL_KEEP) return false;
+    if (s_run->ap.look.content == TL_API) return s_run->ap.content_up;
+    if (s_run->ap.look.content != TL_KEEP) return false;
     char mode[16];
     light_api_get_persistent_mode(mode, sizeof(mode));
     return strcmp(mode, "api") == 0 && ws_server_get_mode() != LAMP_MODE_STREAM;
@@ -243,15 +252,15 @@ static bool shows_colour(bool lit)
 static void resume_content(void)
 {
     char mode[16];
-    switch (s_ap.look.content) {
+    switch (s_run->ap.look.content) {
     case TL_SCRIPT:   // put up by an earlier cue: again on its clock, with its tunes
-        if (!effect_running(s_ap.look.script)) {
-            const char *pj = s_ap.look.n_params && params_json(s_ap.look.params, s_ap.look.n_params) ? s_json : NULL;
-            js_api_start_at(s_ap.look.script, (uint32_t)(timer_ms() - s_ap.origin_ms), seed_for(s_ap.cue), pj);
+        if (!effect_running(s_run->ap.look.script)) {
+            const char *pj = s_run->ap.look.n_params && params_json(s_run->ap.look.params, s_run->ap.look.n_params) ? s_run->json : NULL;
+            js_api_start_at(s_run->ap.look.script, (uint32_t)(timer_ms() - s_run->ap.origin_ms), seed_for(s_run->ap.cue), pj);
         }
         break;
     case TL_IMAGE:
-        show_image(s_ap.look.image, true);
+        show_image(s_run->ap.look.image, true);
         break;
     case TL_API:
         paint_solid();
@@ -266,25 +275,25 @@ static void resume_content(void)
                 js_api_start_at(name, 0, esp_log_timestamp() & 0xFFFFFFu, NULL);
         } else if (strcmp(mode, "frame") == 0) {
             frame_store_display();
-        } else if (s_ap.look.has_color) {
+        } else if (s_run->ap.look.has_color) {
             paint_solid();   // the run's colour (the lamp may have changed it while dark)
         }
         break;
     }
-    s_ap.content_up = true;
+    s_run->ap.content_up = true;
 }
 
-// The tunes of the look into s_vals (a switch at its target, never in between).
+// The tunes of the look into s_run->vals (a switch at its target, never in between).
 // True when they differ from what was applied.
 static bool tunes(const tl_state_t *st)
 {
-    bool changed = st->n_params != s_ap.look.n_params;
+    bool changed = st->n_params != s_run->ap.look.n_params;
     for (int i = 0; i < st->n_params; i++) {
         const tl_param_out_t *p = &st->params[i];
-        memcpy(s_vals[i].name, p->name, sizeof(s_vals[i].name));
-        s_vals[i].value = js_api_param_is_switch(st->script, p->name) ? p->target : p->value;
-        const tl_param_t *a = &s_ap.look.params[i];
-        if (!changed && (strcmp(a->name, p->name) != 0 || fabsf(a->value - s_vals[i].value) > TUNE_EPSILON))
+        memcpy(s_run->vals[i].name, p->name, sizeof(s_run->vals[i].name));
+        s_run->vals[i].value = js_api_param_is_switch(st->script, p->name) ? p->target : p->value;
+        const tl_param_t *a = &s_run->ap.look.params[i];
+        if (!changed && (strcmp(a->name, p->name) != 0 || fabsf(a->value - s_run->vals[i].value) > TUNE_EPSILON))
             changed = true;
     }
     return changed;
@@ -292,8 +301,8 @@ static bool tunes(const tl_state_t *st)
 
 static void record_tunes(int n)
 {
-    memcpy(s_ap.look.params, s_vals, sizeof(s_vals[0]) * n);
-    s_ap.look.n_params = (uint8_t)n;
+    memcpy(s_run->ap.look.params, s_run->vals, sizeof(s_run->vals[0]) * n);
+    s_run->ap.look.n_params = (uint8_t)n;
 }
 
 // Puts the look's content up. True at a cut (the content changed).
@@ -301,8 +310,8 @@ static bool put_content(const tl_state_t *st, bool lit)
 {
     const char *name = st->content == TL_IMAGE ? st->image : st->script;
     if (st->content != TL_API && missing(st->content, name)) return false;
-    bool same = s_ap.look.content == st->content &&
-                (st->content == TL_API || strcmp(st->content == TL_IMAGE ? s_ap.look.image : s_ap.look.script, name) == 0);
+    bool same = s_run->ap.look.content == st->content &&
+                (st->content == TL_API || strcmp(st->content == TL_IMAGE ? s_run->ap.look.image : s_run->ap.look.script, name) == 0);
     int64_t origin = timer_ms() - st->content_since_ms;
     bool started = false;
 
@@ -311,47 +320,47 @@ static bool put_content(const tl_state_t *st, bool lit)
             // A cue naming the running effect does not restart it; the
             // timeline still owns its clock (unless it is the lamp's own).
             if (st->content_cue != TL_CUE_BASE &&
-                (!same || s_ap.cue != st->content_cue || llabs(origin - s_ap.origin_ms) > CLOCK_SLACK_MS)) {
+                (!same || s_run->ap.cue != st->content_cue || llabs(origin - s_run->ap.origin_ms) > CLOCK_SLACK_MS)) {
                 js_api_set_clock((uint32_t)st->content_since_ms, seed_for(st->content_cue));
-                s_ap.origin_ms = origin;
+                s_run->ap.origin_ms = origin;
             }
-            s_ap.content_up = true;
+            s_run->ap.content_up = true;
         } else if (!lit) {
             if (!same && !effect_exists(name)) { note_missing(TL_SCRIPT, name); return false; }
-            s_ap.content_up = false;   // starts when the lamp is switched on
+            s_run->ap.content_up = false;   // starts when the lamp is switched on
         } else {
             int n = st->n_params;
             tunes(st);
-            const char *pj = n > 0 && params_json(s_vals, n) ? s_json : NULL;
+            const char *pj = n > 0 && params_json(s_run->vals, n) ? s_run->json : NULL;
             if (js_api_start_at(name, (uint32_t)st->content_since_ms, seed_for(st->content_cue), pj) != ESP_OK) {
                 note_missing(TL_SCRIPT, name);
                 return false;
             }
             record_tunes(pj ? n : 0);
             started = true;
-            s_ap.content_up = true;
-            s_ap.origin_ms = origin;
+            s_run->ap.content_up = true;
+            s_run->ap.origin_ms = origin;
         }
         light_api_set_live_mode("js");
     } else if (st->content == TL_IMAGE) {
-        if (same && (s_ap.content_up || !lit)) return false;
+        if (same && (s_run->ap.content_up || !lit)) return false;
         if (!show_image(name, lit)) { note_missing(TL_IMAGE, name); return false; }
-        s_ap.content_up = lit;
+        s_run->ap.content_up = lit;
         light_api_set_live_mode("frame");
     } else {   // TL_API
-        if (same && (s_ap.content_up || !lit)) return false;
+        if (same && (s_run->ap.content_up || !lit)) return false;
         js_api_halt();
         if (lit) paint_solid();
-        s_ap.content_up = lit;
+        s_run->ap.content_up = lit;
         light_api_set_live_mode("api");
     }
     if (!same) ws_server_set_mode(LAMP_MODE_API);
 
-    s_ap.look.content = st->content;
-    memcpy(s_ap.look.script, st->script, sizeof(st->script));
-    memcpy(s_ap.look.image, st->image, sizeof(st->image));
-    if (!same && !started) s_ap.look.n_params = 0;
-    s_ap.cue = st->content_cue;
+    s_run->ap.look.content = st->content;
+    memcpy(s_run->ap.look.script, st->script, sizeof(st->script));
+    memcpy(s_run->ap.look.image, st->image, sizeof(st->image));
+    if (!same && !started) s_run->ap.look.n_params = 0;
+    s_run->ap.cue = st->content_cue;
     return !same;
 }
 
@@ -359,31 +368,31 @@ static bool put_content(const tl_state_t *st, bool lit)
 // published: at a cut, and when a glide has ended.
 static bool step(int64_t pos_ms)
 {
-    tl_state_t *st = &s_st;
-    tl_eval(s_doc, s_doc->loop_ms ? NULL : &s_base, pos_ms, st);
+    tl_state_t *st = &s_run->st;
+    tl_eval(s_doc, s_doc->loop_ms ? NULL : &s_run->base, pos_ms, st);
     bool cut = false, changed = false;
 
-    if (st->has_on && (!s_ap.look.has_on || s_ap.look.on != st->on)) {
+    if (st->has_on && (!s_run->ap.look.has_on || s_run->ap.look.on != st->on)) {
         if (led_control_is_on() != st->on) led_control_power(st->on);
-        s_ap.look.has_on = true;
-        s_ap.look.on = st->on;
+        s_run->ap.look.has_on = true;
+        s_run->ap.look.on = st->on;
         cut = true;
     }
     bool lit = led_control_is_on();
-    bool switched_on = lit && !s_ap.lit;
-    if (switched_on) s_ap.content_up = false;   // put the content up again
-    s_ap.lit = lit;
+    bool switched_on = lit && !s_run->ap.lit;
+    if (switched_on) s_run->ap.content_up = false;   // put the content up again
+    s_run->ap.lit = lit;
 
-    if (st->has_brightness && (!s_ap.look.has_brightness || s_ap.look.brightness != st->brightness)) {
+    if (st->has_brightness && (!s_run->ap.look.has_brightness || s_run->ap.look.brightness != st->brightness)) {
         led_control_set_brightness_live(st->brightness);
-        s_ap.look.has_brightness = true;
-        s_ap.look.brightness = st->brightness;
+        s_run->ap.look.has_brightness = true;
+        s_run->ap.look.brightness = st->brightness;
         changed = true;
     }
-    if (st->has_color && (!s_ap.look.has_color || memcmp(s_ap.look.color, st->color, 3) != 0)) {
+    if (st->has_color && (!s_run->ap.look.has_color || memcmp(s_run->ap.look.color, st->color, 3) != 0)) {
         js_player_set_base_color(st->color[0], st->color[1], st->color[2]);
-        memcpy(s_ap.look.color, st->color, 3);
-        s_ap.look.has_color = true;
+        memcpy(s_run->ap.look.color, st->color, 3);
+        s_run->ap.look.has_color = true;
         if (shows_colour(lit)) paint_solid();
         changed = true;
     }
@@ -393,15 +402,15 @@ static bool step(int64_t pos_ms)
     } else if (switched_on) {
         resume_content();
     }
-    if (st->content == TL_SCRIPT && s_ap.look.content == TL_SCRIPT && s_ap.content_up &&
-        strcmp(s_ap.look.script, st->script) == 0 && tunes(st) && params_json(s_vals, st->n_params)) {
-        js_api_params_live(st->script, s_json);
+    if (st->content == TL_SCRIPT && s_run->ap.look.content == TL_SCRIPT && s_run->ap.content_up &&
+        strcmp(s_run->ap.look.script, st->script) == 0 && tunes(st) && params_json(s_run->vals, st->n_params)) {
+        js_api_params_live(st->script, s_run->json);
         record_tunes(st->n_params);
         changed = true;
     }
 
-    bool publish = cut || (!st->gliding && (changed || s_ap.gliding));
-    s_ap.gliding = st->gliding;
+    bool publish = cut || (!st->gliding && (changed || s_run->ap.gliding));
+    s_run->ap.gliding = st->gliding;
     return publish;
 }
 
@@ -451,15 +460,15 @@ static void player_task(void *arg)
 // continues it.
 static void capture_base(void)
 {
-    memset(&s_base, 0, sizeof(s_base));
-    s_base.has_color = true;
-    js_player_get_base_color(&s_base.color[0], &s_base.color[1], &s_base.color[2]);
-    s_base.has_brightness = true;
-    s_base.brightness = led_control_get_brightness();
+    memset(&s_run->base, 0, sizeof(s_run->base));
+    s_run->base.has_color = true;
+    js_player_get_base_color(&s_run->base.color[0], &s_run->base.color[1], &s_run->base.color[2]);
+    s_run->base.has_brightness = true;
+    s_run->base.brightness = led_control_get_brightness();
     const char *cur = js_api_is_running() ? js_api_current_name() : NULL;
-    if (!cur || !cur[0] || strlen(cur) >= sizeof(s_base.script)) return;
-    s_base.content = TL_SCRIPT;
-    strcpy(s_base.script, cur);
+    if (!cur || !cur[0] || strlen(cur) >= sizeof(s_run->base.script)) return;
+    s_run->base.content = TL_SCRIPT;
+    strcpy(s_run->base.script, cur);
     char *pj = malloc(2048);
     if (!pj) return;
     cJSON *root = js_api_params_json(cur, pj, 2048) > 0 ? cJSON_Parse(pj) : NULL;
@@ -468,8 +477,8 @@ static void capture_base(void)
     cJSON_ArrayForEach(it, cJSON_GetObjectItem(root, "items")) {
         const cJSON *n = cJSON_GetObjectItem(it, "name"), *v = cJSON_GetObjectItem(it, "value");
         if (!cJSON_IsString(n) || !cJSON_IsNumber(v) || strlen(n->valuestring) >= TL_PARAM_NAME_CAP) continue;
-        if (s_base.n_params >= TL_MAX_PARAMS) break;
-        tl_param_t *p = &s_base.params[s_base.n_params++];
+        if (s_run->base.n_params >= TL_MAX_PARAMS) break;
+        tl_param_t *p = &s_run->base.params[s_run->base.n_params++];
         strcpy(p->name, n->valuestring);
         p->value = (float)v->valuedouble;
     }
@@ -503,16 +512,18 @@ int scene_run_start(const char *name, tl_doc_t *doc, const scene_run_opts_t *opt
     info->clock = doc->loop_ms > 0 && ts.synced;
     info->power = tl_sets_power(doc) ? "scene" : "kept";
     bool loop = doc->loop_ms > 0;
+    run_state_t *run = calloc(1, sizeof(*run));   // freed with the run
+    if (!run) { free(doc); *why = "out of memory"; return 500; }
 
     xSemaphoreTake(s_lock, portMAX_DELAY);
     if (s_active) end_run();
     snprintf(s_name, sizeof(s_name), "%s", name);
     s_doc = doc;
+    s_run = run;
     s_clock = info->clock;
     s_start_ms = timer_ms();
     if (doc->loop_ms == 0) capture_base();
-    memset(&s_ap, 0, sizeof(s_ap));
-    s_ap.lit = led_control_is_on();
+    s_run->ap.lit = led_control_is_on();
     s_missing[0] = 0;
     save_look(&doc->start);
     s_active = true;
