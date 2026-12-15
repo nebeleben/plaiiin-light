@@ -566,3 +566,46 @@ def test_no_writes_during_a_run(lamp, scenes, effects, on):
     second = lamp.get("/api/debug/writes").json()
     assert _state(lamp)["timeline"] is not None
     assert second == first.json(), (first.json(), second)
+
+
+def test_cues_stay_on_time_across_effect_switches(lamp, scenes, kept):
+    names = [n for n in lamp.get("/api/js").json()["scripts"] if n != "noop"]
+    if len(names) < 4:
+        pytest.skip("the lamp needs four effects")
+    four, before = names[:4], (names[4:] or [None])[0]
+    assert lamp.post("/api/power", json={"on": True}).status_code == 200
+    if before:
+        assert lamp.post("/api/play", json={"file": before}).status_code == 200
+    doc = {"brightness": 100, "cues": [{"at": i + 1, "script": e} for i, e in enumerate(four)]
+           + [{"at": 5, "brightness": 160}]}
+    assert scenes.put("tl-ontime", doc).status_code == 200
+    s = requests.Session()   # one connection: polling must not eat the lamp's heap
+    s.headers["Authorization"] = f"Bearer {lamp.admin_token}"
+    t0 = time.time()
+    r = s.post(f"{lamp.base}/api/scenes/tl-ontime/activate", timeout=TIMEOUT)
+    assert r.status_code == 200, r.text
+    trace, ended = [], None   # (seconds since activation, current)
+    while time.time() - t0 < 7:
+        t = time.time()
+        st = s.get(f"{lamp.base}/api/state", timeout=TIMEOUT).json()
+        trace.append(((t + time.time()) / 2 - t0, st["current"]))
+        if st["timeline"] is None:
+            ended = trace[-1][0]
+            break
+        time.sleep(max(0.0, 0.1 - (time.time() - t)))
+    s.close()
+    seen, late = {}, {}
+    for i, e in enumerate(four):
+        cue = i + 1
+        hit = next((k for k, (at, cur) in enumerate(trace) if cur == e and at >= cue - 0.15), None)
+        if hit is None:
+            continue
+        seen[e] = round(trace[hit][0] - cue, 2)
+        # Late by at least the last poll after the cue that still showed something
+        # else: a slow poll (Wi-Fi) must not count as a late lamp.
+        late[e] = round(max([at - cue for at, _ in trace[:hit] if at >= cue] or [0.0]), 2)
+    gap = round(max((b[0] - a[0] for a, b in zip(trace, trace[1:])), default=0), 2)
+    print("first seen", seen, "late at least", late, "longest poll gap", gap, "ended", ended)
+    assert all(e in seen for e in four), f"effects not seen: {seen}"
+    assert all(v <= 1.0 for v in late.values()), (seen, late, gap)
+    assert ended is not None and ended <= 6.5, ended

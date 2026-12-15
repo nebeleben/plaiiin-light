@@ -52,6 +52,7 @@ static const char *TAG = "scene_run";
 #define TASK_STACK      3584
 #define TASK_PRIORITY   4
 #define CLOCK_SLACK_MS  50      // a running effect's clock this far off is set again
+#define MAX_WAIT_MS     1000    // the longest the player sleeps while a run plays
 #define TUNE_EPSILON    1e-4f
 
 volatile uint32_t scene_run_nvs_writes, scene_run_file_writes;
@@ -426,7 +427,17 @@ static bool run_step(int32_t *next_ms)
         ESP_LOGI(TAG, "'%s' reached its end", s_name);
         return true;
     }
-    *next_ms = tl_next_wake_ms(s_doc, p.pos_ms);
+    // The next event after the position just applied, timed from where the
+    // timeline is now that the step is done: a slow cut does not push later
+    // cues back, and a step that lands just before a cue does not skip it.
+    // At least 1 ms (past a run-once end the next step ends the run at once);
+    // at most a second, so a step is never far off.
+    int32_t ahead = tl_next_wake_ms(s_doc, p.pos_ms);
+    tl_pos_t now = position();
+    int64_t spent = now.pos_ms - p.pos_ms;
+    if (spent < 0 && s_doc->loop_ms > 0) spent += s_doc->loop_ms;   // the loop wrapped
+    int64_t next = now.ended || ahead < 0 ? 1 : ahead - spent;
+    *next_ms = (int32_t)(next < 1 ? 1 : next > MAX_WAIT_MS ? MAX_WAIT_MS : next);
     return publish;
 }
 
