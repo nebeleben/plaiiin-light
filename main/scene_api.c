@@ -26,6 +26,7 @@
 //   PUT    /api/scenes/<name>          creator  save an explicit document
 //   DELETE /api/scenes/<name>          creator
 //   POST   /api/scenes/<name>/capture  creator  snapshot the CURRENT state under <name>
+//                                               (409 when <name> holds a timeline)
 //   POST   /api/scenes/<name>/activate user     apply it; optional body {"startAt","on"}
 #include "scene_api.h"
 #include "scene_store.h"
@@ -169,6 +170,26 @@ static const char *validate_timeline(const cJSON *doc)
 }
 
 // ---------- capture ---------------------------------------------------------
+
+// 1 when the scene stored under `name` has a timeline (cues or a loop; a
+// stored document never keeps an empty "cues"), 0 when it has none or nothing
+// is stored, -1 when it could not be read. Capture writes the live look as
+// the whole document, so it must never land on a timeline.
+static int stored_timeline(const char *name)
+{
+    char *json = NULL;
+    esp_err_t e = scene_store_read(name, &json, NULL);
+    if (e == ESP_ERR_NOT_FOUND) return 0;
+    if (e != ESP_OK) return -1;
+    if (!strstr(json, "\"cues\"") && !strstr(json, "\"loop\"")) { free(json); return 0; }
+    cJSON *doc = cJSON_Parse(json);
+    free(json);
+    if (!doc) return -1;
+    const cJSON *cues = cJSON_GetObjectItem(doc, "cues");
+    int held = (cJSON_IsArray(cues) && cJSON_GetArraySize(cues) > 0) || cJSON_GetObjectItem(doc, "loop");
+    cJSON_Delete(doc);
+    return held;
+}
 
 static cJSON *capture_scene(void)
 {
@@ -777,6 +798,9 @@ static esp_err_t scene_post_handler(httpd_req_t *req)
 
     if (strcmp(action, "capture") == 0) {
         if (pairing_http_check(req, PL_ROLE_CREATOR) != ESP_OK) return ESP_FAIL;
+        int held = stored_timeline(name);
+        if (held < 0) return send_err_json(req, 500, "could not read the stored scene");
+        if (held) return send_err_json(req, 409, "scene has a timeline: capture to a new name");
         cJSON *doc = capture_scene();
         char *json = cJSON_PrintUnformatted(doc);
         if (!json) { cJSON_Delete(doc); return send_err_json(req, 500, "OOM"); }

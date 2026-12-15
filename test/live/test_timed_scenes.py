@@ -551,6 +551,32 @@ def test_saving_or_deleting_the_running_scene_ends_it(lamp, scenes, effects, on)
     assert s["timeline"] is None and s["scene"] is None, s
 
 
+def test_capture_onto_a_timed_scene_is_refused(lamp, scenes, effects, on):
+    """Capture writes the live look as the whole document: onto a scene with a
+    timeline it answers 409, writes nothing and leaves the run playing."""
+    a, b = effects
+    assert scenes.put("tl-cap", {"script": a, "loop": 6, "cues": [{"at": 3, "script": b}]}).status_code == 200
+    stored = scenes.get("tl-cap").json()
+    _activate(lamp, "tl-cap")
+    assert _state(lamp)["timeline"] is not None
+    r = lamp.post("/api/scenes/tl-cap/capture")
+    assert r.status_code == 409, (r.status_code, r.text)
+    assert r.json() == {"error": "scene has a timeline: capture to a new name", "code": 409}
+    assert scenes.get("tl-cap").json() == stored
+    s = _state(lamp)
+    assert s["timeline"] is not None and s["scene"] == "tl-cap", s
+    # a run-once timeline (cues, no loop) is protected too
+    assert scenes.put("tl-cap-once", {"script": a, "cues": [{"at": 3, "script": b}]}).status_code == 200
+    assert lamp.post("/api/scenes/tl-cap-once/capture").status_code == 409
+
+
+def test_capture_onto_a_plain_scene_still_works(lamp, scenes, on):
+    assert scenes.put("tl-cap-plain", {"color": [1, 2, 3]}).status_code == 200
+    r = lamp.post("/api/scenes/tl-cap-plain/capture")
+    assert r.status_code == 200 and r.json()["status"] == "ok", r.text
+    assert scenes.get("tl-cap-plain").json() == r.json()["scene"]
+
+
 def test_activating_a_plain_scene_ends_the_run(lamp, scenes, effects, on):
     a, b = effects
     assert scenes.put("tl-run", {"script": a, "loop": 6, "cues": [{"at": 3, "script": b}]}).status_code == 200

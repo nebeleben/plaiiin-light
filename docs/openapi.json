@@ -2543,7 +2543,7 @@
       "post": {
         "operationId": "captureScene",
         "summary": "Capture current state as a scene",
-        "description": "Snapshots the lamp's CURRENT on/mode/script+params (or image)/color/brightness under this name and returns the document — the natural way to make a scene: set the lamp up, then save it. Role: creator.",
+        "description": "Snapshots the lamp's CURRENT on/mode/script+params (or image)/color/brightness under this name and returns the document — the natural way to make a scene: set the lamp up, then save it. Onto a scene that has a timeline (cues or loop) it answers 409 `scene has a timeline: capture to a new name` and writes nothing. Role: creator.",
         "responses": {
           "200": {
             "description": "OK",

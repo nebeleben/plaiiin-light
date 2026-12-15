@@ -149,7 +149,7 @@ written with `PUT` is still honoured, for integrations that want a deliberate
 | GET    | `/api/scenes/<name>`           | user    | The document. |
 | PUT    | `/api/scenes/<name>`           | creator | The document (validated, overwrites; at most 4096 bytes). `507` at the cap. A timeline in the document is checked too (see below); `503` `out of memory` when the lamp has no memory free to check it (nothing is stored; try again). |
 | DELETE | `/api/scenes/<name>`           | creator | — |
-| POST   | `/api/scenes/<name>/capture`   | creator | Snapshot the lamp's **current** state under `<name>`; returns `{status, name, scene}`. |
+| POST   | `/api/scenes/<name>/capture`   | creator | Snapshot the lamp's **current** state under `<name>`; returns `{status, name, scene}`. Onto a scene that has a timeline (`cues` or `loop`) it answers `409` `scene has a timeline: capture to a new name`, writes nothing and ends no run (also on lamps without `timedScenes`). |
 | POST   | `/api/scenes/<name>/activate`  | user    | Apply it. Optional body `{startAt, on}` (see [Starting a scene](#starting-a-scene-startat-on)). Returns `{status, scene, timed, clock, power}`; `404` for a missing scene/script/image. |
 
 **Timed scenes.** A scene may also carry a timeline: `cues` (0 to 16 objects),
@@ -216,7 +216,7 @@ nothing — no run, nothing saved, the current scene unchanged.
   and the look the lamp shows is saved once when the run ends.
 - A scene that runs once stops at its end and stays the current scene.
 - A run ends when any scene is activated (the same one starts again), when
-  the scene is saved, captured or deleted, on entering stream mode, and on
+  the scene is saved or deleted, on entering stream mode, and on
   any manual change of effect, image, mode, colour, brightness or a tune
   (HTTP, BLE, MQTT, buttons, a swarm peer's state). The lamp keeps the look
   it had, the change goes on top, and `scene` becomes `null`.
