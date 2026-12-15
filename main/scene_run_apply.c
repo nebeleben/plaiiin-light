@@ -24,6 +24,7 @@
 static const char *TAG = "scene_run";
 
 #define CLOCK_SLACK_MS  50      // a running effect's clock this far off is set again
+#define CLOCK_BACK_MS   1000    // a script's clock set back further than this: it begins again
 #define TUNE_EPSILON    1e-4f
 
 static tl_content_t s_missing_kind;      // content found missing, logged once
@@ -43,6 +44,17 @@ static uint32_t seed_for(const char *scene, int16_t cue)
 static bool effect_exists(const char *name)
 {
     return hardcoded_effect_find(name) || js_storage_bc_exists(name);
+}
+
+// True when the running script effect's own clock is more than CLOCK_BACK_MS
+// past `since_ms`. Its state may hold time stamps, so it begins again rather
+// than stand still until the clock catches up. Hardcoded effects cope with a
+// clock moved back and are always re-based.
+static bool script_set_back(const char *name, int64_t since_ms)
+{
+    uint32_t now_ms;
+    return !hardcoded_effect_find(name) && js_player_clock_ms(&now_ms) &&
+           (int64_t)now_ms - since_ms > CLOCK_BACK_MS;
 }
 
 // {"name":value,...} into r->json; false if it does not fit.
@@ -234,11 +246,15 @@ bool sr_put_content(run_state_t *r, const tl_state_t *st, bool lit, const char *
     bool started = false;
 
     if (st->content == TL_SCRIPT) {
-        if (effect_running(name)) {
-            // A cue naming the running effect does not restart it; the
-            // timeline still owns its clock (unless it is the lamp's own).
-            if (st->content_cue != TL_CUE_BASE &&
-                (!same || r->ap.cue != st->content_cue || llabs(origin - r->ap.origin_ms) > CLOCK_SLACK_MS)) {
+        bool running = effect_running(name);
+        // A cue naming the running effect does not restart it; the timeline
+        // still owns its clock (unless it is the lamp's own). A script whose
+        // clock would go back over CLOCK_BACK_MS begins again (lit lamp only).
+        bool reclock = running && st->content_cue != TL_CUE_BASE &&
+                       (!same || r->ap.cue != st->content_cue || llabs(origin - r->ap.origin_ms) > CLOCK_SLACK_MS);
+        if (reclock && lit && script_set_back(name, st->content_since_ms)) running = false;
+        if (running) {
+            if (reclock) {
                 js_api_set_clock((uint32_t)st->content_since_ms, seed_for(scene, st->content_cue));
                 r->ap.origin_ms = origin;
             }

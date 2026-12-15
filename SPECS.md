@@ -256,7 +256,11 @@ reports `timedScenes` (whether the player is built in). Activation takes an
 optional `{"startAt": <unix ms>, "on": true}` (plain and timed scenes): lamps
 with the time start together at `startAt` (at most 60 s ahead; a late start
 enters mid-timeline), `on` switches the lamp on at the start, and the answer
-adds `timed`, `clock` and `power`. A running loop resumes after a reboot (at
+adds `timed`, `clock` and `power`. The timeline owns the `time` of the effect
+it shows; where that goes back by more than a second (a loop's wrap, or a
+scene started on the script already playing) a script effect begins again
+with fresh state, while a hardcoded effect carries on and takes the step
+back as no time passed. A running loop resumes after a reboot (at
 the clock position once the lamp has the time), a run-once scene shows its
 final look instead; an AI key's brightness cap holds for the whole run.
 

@@ -30,6 +30,10 @@ esp_err_t js_player_start_at(int fps, uint32_t elapsed_ms, uint32_t seed, const 
 /** Sets the running effect's `time` and seed without restarting it. */
 void js_player_set_clock(uint32_t elapsed_ms, uint32_t seed);
 
+/** The running effect's `time` now, in ms; false when nothing plays. Built
+ *  only with CONFIG_PLAIIIN_TIMED_SCENES. */
+bool js_player_clock_ms(uint32_t *ms);
+
 /** Applies {"name":value,...} to the running program only (no file write). */
 void js_player_apply_params_live(const char *json);
 

@@ -64,6 +64,7 @@ static bool     s_start_clocked = false;
 static uint32_t s_start_elapsed = 0, s_start_seed = 0;
 static bool     s_clock_pending = false;
 static uint32_t s_clock_elapsed = 0, s_clock_seed = 0;
+static uint32_t s_clock_base = 0;   /* esp_log_timestamp() at which `time` is 0 */
 static char    *s_pending_params = NULL;
 
 /* Latest base color, fed into per-pixel shader as base.r/g/b. */
@@ -256,6 +257,7 @@ static void player_task(void *arg)
         rt.play_start_full_ms -= s_start_elapsed;
     }
     rt.now_ms = 0;
+    s_clock_base = rt.play_start_full_ms;
     if (s_pending_params) {
         plbc_apply_params_json(prog, s_pending_params, strlen(s_pending_params));
         free(s_pending_params);
@@ -277,6 +279,7 @@ static void player_task(void *arg)
             s_clock_pending = false;
             rt.play_start_ms = s_clock_seed & 0xFFFFFFu;
             rt.play_start_full_ms = esp_log_timestamp() - s_clock_elapsed;
+            s_clock_base = rt.play_start_full_ms;
         }
         xSemaphoreGive(s_lock);
         rt.frame_idx = frame_idx;
@@ -390,6 +393,7 @@ static esp_err_t start_task(int fps, bool clocked, uint32_t elapsed_ms, uint32_t
     s_start_clocked = clocked;
     s_start_elapsed = elapsed_ms;
     s_start_seed = seed;
+    s_clock_base = esp_log_timestamp() - (clocked ? elapsed_ms : 0);   /* until the task sets it */
     s_clock_pending = false;
     free(s_pending_params);
     s_pending_params = params_json ? strdup(params_json) : NULL;
@@ -429,8 +433,20 @@ void js_player_set_clock(uint32_t elapsed_ms, uint32_t seed)
     s_clock_elapsed = elapsed_ms;
     s_clock_seed = seed;
     s_clock_pending = true;
+    s_clock_base = esp_log_timestamp() - elapsed_ms;   /* until the next frame sets it */
     xSemaphoreGive(s_lock);
 }
+
+#ifdef CONFIG_PLAIIIN_TIMED_SCENES
+bool js_player_clock_ms(uint32_t *ms)
+{
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    bool running = s_running;
+    if (running) *ms = esp_log_timestamp() - s_clock_base;
+    xSemaphoreGive(s_lock);
+    return running;
+}
+#endif
 
 void js_player_apply_params_live(const char *json)
 {
