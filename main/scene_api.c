@@ -449,19 +449,23 @@ typedef enum { SCENE_ANY, SCENE_PLAIN_ONLY, SCENE_TIMED_ONLY } scene_kind_t;
 // set half a second ahead on the clock, so the members can meet it; a lamp
 // without the clock starts at once and sends start time 0. (A start from the
 // swarm takes the origin's time as it is: 0 = at once.)
-static int start_timed(const char *name, const cJSON *doc, const scene_run_opts_t *opts,
+// The JSON tree is freed (*doc = NULL) once the timeline is built, before the
+// start effect loads: the two must not hold the heap together.
+static int start_timed(const char *name, cJSON **doc, const scene_run_opts_t *opts,
                        scene_kind_t only, scene_run_info_t *info, const char **why)
 {
-    if (!tl_json_has_timeline_keys(doc)) return only == SCENE_TIMED_ONLY ? 0 : -1;
+    if (!tl_json_has_timeline_keys(*doc)) return only == SCENE_TIMED_ONLY ? 0 : -1;
     const char *bad;
-    tl_doc_t *tl = tl_doc_from_json(doc, &bad);   // owned by the run from here
+    tl_doc_t *tl = tl_doc_from_json(*doc, &bad);   // owned by the run from here
     if (!tl && bad == tl_no_memory && only != SCENE_PLAIN_ONLY && scene_run_active()) {
         scene_run_stop();   // short of memory: the running run gives way, not the new one
-        tl = tl_doc_from_json(doc, &bad);
+        tl = tl_doc_from_json(*doc, &bad);
     }
     if (!tl && bad == tl_no_memory) { *why = "out of memory"; return 500; }
     if (!tl || !tl_is_timed(tl)) { free(tl); return only == SCENE_TIMED_ONLY ? 0 : -1; }
     if (only == SCENE_PLAIN_ONLY) { free(tl); return 0; }
+    cJSON_Delete(*doc);
+    *doc = NULL;
     scene_run_opts_t o = *opts;
     time_sync_status_t ts;
     time_sync_get_status(&ts);
@@ -508,7 +512,7 @@ static int activate(const char *name, const scene_run_opts_t *opts, scene_kind_t
     *info = (scene_run_info_t){ false, false, sets_power ? "scene" : opts->on ? "on" : "kept" };
     int st = -1;
 #ifdef CONFIG_PLAIIIN_TIMED_SCENES
-    st = start_timed(name, doc, opts, only, info, why);   // ends a running one itself; refused: nothing changes
+    st = start_timed(name, &doc, opts, only, info, why);   // ends a running one itself; refused: nothing changes
     if (st < 0) info->clock = has_clock();
     // A plain scene whose start is ahead: the player activates it then.
     if (st < 0 && info->clock && scene_run_wait_plain(name, opts, sets_power)) st = 0;
