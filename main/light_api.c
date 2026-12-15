@@ -1020,27 +1020,44 @@ static esp_err_t state_get_handler(httpd_req_t *req)
     // baseColor instead: the user's *intent* (last value sent through
     // /api/color), which stays stable across modes. In api mode baseColor ==
     // last painted, so existing api-mode clients see no behavioral change.
-    uint8_t br = 0, bg = 0, bb = 0;
-    js_player_get_base_color(&br, &bg, &bb);
-    bool on = led_control_is_on();
+    //
+    // A timed scene's run is read before the look, and once more after it
+    // while the run waits for its start: an answer that says the run has
+    // begun shows its start look, one that says it waits shows the lamp's
+    // own. (The player puts the start look up between two reads otherwise.)
+    scene_run_status_t tl;
+    bool run = scene_run_status(&tl);
+    uint8_t br = 0, bg = 0, bb = 0, brightness = 0;
+    bool on = false;
     char persistent[16] = {0};
-    get_persistent_mode(persistent, sizeof(persistent));
-    const char *mode = (ws_server_get_mode() == LAMP_MODE_STREAM) ? "stream" : persistent;
-    uint8_t brightness = led_control_get_brightness();
-    const char *current = js_api_current_name();
-    float fps = js_api_get_fps();
-    // One-decimal formatting keeps the payload compact and matches what UIs
-    // want to display anyway. snprintf with %.1f rounds for us.
-
+    const char *mode = persistent, *current = NULL;
+    float fps = 0;
     char scene[40] = {0};
     char scene_json[48] = "null";
-    if (scene_api_current(scene, sizeof(scene))) snprintf(scene_json, sizeof(scene_json), "\"%s\"", scene);
+    for (int pass = 0; ; pass++) {
+        js_player_get_base_color(&br, &bg, &bb);
+        on = led_control_is_on();
+        get_persistent_mode(persistent, sizeof(persistent));
+        mode = (ws_server_get_mode() == LAMP_MODE_STREAM) ? "stream" : persistent;
+        brightness = led_control_get_brightness();
+        current = js_api_current_name();
+        fps = js_api_get_fps();
+        if (scene_api_current(scene, sizeof(scene))) snprintf(scene_json, sizeof(scene_json), "\"%s\"", scene);
+        else strcpy(scene_json, "null");
+        if (pass || !run || !tl.waiting) break;
+        scene_run_status_t after;
+        bool still = scene_run_status(&after);
+        if (still && after.waiting) break;
+        run = still;   // it began (or ended) meanwhile: the look is read again
+        tl = after;
+    }
+    // One-decimal formatting keeps the payload compact and matches what UIs
+    // want to display anyway. snprintf with %.1f rounds for us.
 
     // A timed scene that runs or waits: where it is, in seconds (pos to the
     // millisecond, so lamps can be compared within tens of ms).
     char timeline[96] = "null";
-    scene_run_status_t tl;
-    if (scene_run_status(&tl))
+    if (run)
         snprintf(timeline, sizeof(timeline), "{\"pos\":%.3f,\"len\":%.1f,\"loop\":%s,\"waiting\":%s}",
                  tl.pos_ms / 1000.0, tl.len_ms / 1000.0, tl.loop ? "true" : "false", tl.waiting ? "true" : "false");
 

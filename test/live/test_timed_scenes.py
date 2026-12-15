@@ -778,6 +778,34 @@ def test_start_at_ahead_waits(lamp, scenes, kept):
     assert s["timeline"]["pos"] <= t - start + 0.4 and s["brightness"] == 150, s
 
 
+def test_state_says_begun_only_with_the_start_look(lamp, scenes, kept):
+    """/api/state read without a pause round the start: "waiting" turns false
+    only once the start look is up. It used to follow the clock alone and said
+    "begun" for the few milliseconds before the player had stepped (about one
+    start in eight was caught with the old look)."""
+    _need_clock(lamp)
+    assert scenes.put("tl-gap", {"brightness": 150, "cues": [{"at": 5, "brightness": 151}]}).status_code == 200
+    for i in range(20):
+        assert lamp.post("/api/brightness", json={"brightness": 40}).status_code == 200
+        now, t_ref = _lamp_now(lamp)
+        got = _start(lamp, "tl-gap", {"startAt": int(now) + 700})
+        assert got["timed"] is True and got["clock"] is True, got
+        start = t_ref + 0.7
+        time.sleep(max(0, start - 0.12 - time.time()))
+        seen_begun = False
+        while time.time() < start + 0.2:
+            s = _state(lamp)
+            tl = s["timeline"]
+            assert tl, (i, s)
+            if tl["waiting"]:
+                assert s["brightness"] == 40 and not seen_begun, (i, "waiting with the start look", s)
+            else:
+                assert s["brightness"] == 150, (i, "begun with the old look", s)
+                seen_begun = True
+        assert seen_begun, (i, "the run never started")
+        assert lamp.post("/api/stop").status_code == 200
+
+
 def test_manual_change_while_waiting_cancels(lamp, scenes, kept):
     _need_clock(lamp)
     assert lamp.post("/api/brightness", json={"brightness": 40}).status_code == 200

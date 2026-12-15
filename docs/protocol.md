@@ -216,7 +216,8 @@ unchanged.
   `"timeline": {"pos": <s, to the millisecond>, "len": <s>, "loop": bool, "waiting": bool}`
   (`len` is the loop length, or the end of the last cue's fade) and keeps
   `scene` at the scene's name whatever the cues switch to; `timeline` is
-  `null` otherwise.
+  `null` otherwise. `waiting` stays true until the start look is up: an
+  answer with `"waiting": false` shows the run's look, never the one before.
 - Nothing a run does is saved or sent to the swarm; MQTT state is published
   at cuts and when a glide ends. The start look is saved once at the start,
   and the look the lamp shows is saved once when the run ends.

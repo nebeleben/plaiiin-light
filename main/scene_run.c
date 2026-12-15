@@ -514,7 +514,11 @@ bool scene_run_status(scene_run_status_t *out)
     if (ok && s_plain) {   // a plain scene waiting for its start
         *out = (scene_run_status_t){ 0, 0, false, true };
     } else if (ok) {
-        tl_pos_t p = position();
+        // Waiting until the player has put the start look up (the first step,
+        // under this lock), not until the clock says the start has come: the
+        // player wakes a few ms after it, and an answer that says "begun"
+        // must not show the look from before.
+        tl_pos_t p = s_begun ? position() : (tl_pos_t){ 0, true, false };
         out->pos_ms = (int32_t)p.pos_ms;
         out->len_ms = tl_length_ms(s_doc);
         out->loop = s_doc->loop_ms > 0;
