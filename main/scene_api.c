@@ -456,12 +456,18 @@ static int start_timed(const char *name, cJSON **doc, const scene_run_opts_t *op
 {
     if (!tl_json_has_timeline_keys(*doc)) return only == SCENE_TIMED_ONLY ? 0 : -1;
     const char *bad;
+    bool ended = false;   // the old run gave way: a failure now leaves no scene current
     tl_doc_t *tl = tl_doc_from_json(*doc, &bad);   // owned by the run from here
     if (!tl && bad == tl_no_memory && only != SCENE_PLAIN_ONLY && scene_run_active()) {
         scene_run_stop();   // short of memory: the running run gives way, not the new one
+        ended = true;
         tl = tl_doc_from_json(*doc, &bad);
     }
-    if (!tl && bad == tl_no_memory) { *why = "out of memory"; return 500; }
+    if (!tl && bad == tl_no_memory) {
+        if (ended) cur_set(NULL);
+        *why = "out of memory";
+        return 500;
+    }
     if (!tl || !tl_is_timed(tl)) { free(tl); return only == SCENE_TIMED_ONLY ? 0 : -1; }
     if (only == SCENE_PLAIN_ONLY) { free(tl); return 0; }
     cJSON_Delete(*doc);
@@ -477,6 +483,8 @@ static int start_timed(const char *name, cJSON **doc, const scene_run_opts_t *op
     if (st == 0) {
         announce(name);
         swarm_notify_timed(name, info->clock && o.has_start_at ? o.start_at_ms : 0, o.on);
+    } else if (ended) {
+        cur_set(NULL);
     }
     return st;
 }
@@ -492,9 +500,11 @@ static bool has_clock(void)
 // A plain scene now: applied, current, announced.
 static int activate_plain(const char *name, const cJSON *doc, uint8_t cap, bool on, const char **why)
 {
+    bool ended = scene_run_active();
     scene_run_stop();   // a plain scene takes over
     int st = apply_scene(doc, cap, on, why);
     if (st == 0) announce(name);
+    else if (ended) cur_set(NULL);   // the run is over: no scene is current
     return st;
 }
 

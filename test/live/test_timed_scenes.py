@@ -605,6 +605,20 @@ def test_activating_a_plain_scene_ends_the_run(lamp, scenes, effects, on):
     assert _state(lamp)["timeline"] is None
 
 
+def test_failed_takeover_leaves_no_scene_current(lamp, scenes, effects, on):
+    """A plain scene whose effect is missing ends the run and then fails: the
+    lamp no longer names the timed scene it stopped playing."""
+    a, _ = effects
+    assert scenes.put("tl-stopped", {"script": a, "loop": 60, "cues": [{"at": 30, "brightness": 50}]}).status_code == 200
+    assert scenes.put("tl-missing", {"script": "tl-no-such-effect"}).status_code == 200
+    _activate(lamp, "tl-stopped")
+    assert _state(lamp)["timeline"] is not None
+    r = lamp.post("/api/scenes/tl-missing/activate")
+    assert r.status_code == 404, r.text
+    s = _state(lamp)
+    assert s["timeline"] is None and s["scene"] is None, s
+
+
 def test_no_writes_during_a_run(lamp, scenes, effects, on):
     a, b = effects
     doc = {"script": a, "brightness": 40, "loop": 6,
