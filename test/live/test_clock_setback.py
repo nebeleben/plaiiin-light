@@ -129,12 +129,25 @@ def test_stop_after_a_clock_setback_is_quick_and_leaks_nothing(lamp, on, scene, 
     time.sleep(1.5)
     baseline = _health(lamp)["freeHeap"]
 
-    _ok(lamp.post("/api/play", json={"file": effect}))
-    time.sleep(4)
     _ok(lamp.put(f"/api/scenes/{scene}", json={"script": effect, "cues": [{"at": 30, "script": effect}]}))
-    _ok(lamp.post(f"/api/scenes/{scene}/activate"))   # the running effect's clock goes back about 4 s
-    time.sleep(1.5)
-    _timed(lamp, "POST", "/api/stop", limit=0.3)
+    # The stop once waited its full 500 ms for an effect that was spinning and
+    # then gave up, every time. A stop that works answers in about 50 ms, but
+    # one answer in a hundred from a lamp takes over 250 ms whatever was asked
+    # (a ping does too: the network). So a slow answer is tried again, twice:
+    # the fastest of them must be quick.
+    took = []
+    for _ in range(3):
+        _ok(lamp.post("/api/play", json={"file": effect}))
+        time.sleep(4)
+        _ok(lamp.post(f"/api/scenes/{scene}/activate"))   # the running effect's clock goes back about 4 s
+        time.sleep(1.5)
+        t0 = time.monotonic()
+        _ok(lamp.post("/api/stop"))
+        took.append(time.monotonic() - t0)
+        if took[-1] < 0.3:
+            break
+        time.sleep(1.5)
+    assert min(took) < 0.3, f"POST /api/stop took {[round(t, 2) for t in took]} s"
 
     time.sleep(2)
     h = _health(lamp)
