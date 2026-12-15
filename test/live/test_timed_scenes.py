@@ -338,6 +338,7 @@ def test_loop_reports_position_by_clock(lamp, scenes, effects):
     a, _ = effects
     assert scenes.put("tl-clock", {"script": a, "loop": 10, "cues": [{"at": 5, "brightness": 100}]}).status_code == 200
     _activate(lamp, "tl-clock")
+    positions = []
     for _ in range(3):
         t0 = time.time()
         s = _state(lamp)
@@ -349,7 +350,10 @@ def test_loop_reports_position_by_clock(lamp, scenes, effects):
         diff = (s["timeline"]["pos"] - at_state % 10 + 5) % 10 - 5
         assert abs(diff) <= 0.3, (s["timeline"], now)
         assert s["timeline"]["loop"] is True and s["timeline"]["len"] == 10
+        positions.append(s["timeline"]["pos"])
         time.sleep(0.7)
+    # pos comes to the millisecond: not every reading is a multiple of 0.1 s
+    assert any(round(p * 1000) % 100 != 0 for p in positions), positions
 
 
 def _gliding(a, tune):

@@ -11,14 +11,14 @@ Each reading places the lamp's start on this computer's clock: with the
 midpoint math of clock_spread.py, start = (middle of the round trip) - pos.
 Compared at a common instant, two lamps are as far apart as their starts.
 
-`pos` comes rounded to 0.1 s, so one reading only says the start lies between
-t_send - pos - 0.05 and t_recv - pos + 0.05. The readings are taken at offsets
-that shift by 37 ms a round, so together they narrow each lamp's start down
-to an interval. The result is the largest difference the two intervals still
+`pos` comes to the millisecond, so one reading says the start lies between
+t_send - pos - 0.0005 and t_recv - pos + 0.0005. Together the readings narrow
+each lamp's start down to an interval about as wide as its shortest round
+trip. The result is the largest difference the two intervals still
 allow: the distance between their middles plus half of each width. Readings
 of one lamp that leave no common interval mean its start moved during the
 run (a clock step, a late start): that fails. The per-round midpoint
-differences are printed too; they carry up to 0.1 s of rounding.
+differences are printed too; each carries the two round trips' uncertainty.
 
     python3 timeline_spread.py [--token HOST=TOKEN ...] HOST HOST
 
@@ -39,7 +39,7 @@ LEN_S = 30
 ROUNDS = 20
 LEAD_MS = 1500
 LIMIT_MS = 50.0
-ROUNDING_S = 0.05     # pos is rounded to 0.1 s
+ROUNDING_S = 0.0005   # pos is rounded to 1 ms
 TIMEOUT_S = 5
 
 
@@ -117,7 +117,7 @@ def main(argv=None):
         per_round = []
         first = time.time() + LEAD_MS / 1000.0 + 0.5
         for k in range(ROUNDS):
-            time.sleep(max(0.0, first + k + (k * 0.037) % 0.1 - time.time()))
+            time.sleep(max(0.0, first + k - time.time()))
             starts, parts = {}, []
             for lamp in lamps:
                 t0 = time.time()
@@ -129,7 +129,7 @@ def main(argv=None):
                 samples[lamp.host].append((t0, t1, tl["pos"]))
                 rtts[lamp.host].append(t1 - t0)
                 starts[lamp.host] = start_of(t0, t1, tl["pos"])
-                parts.append("%s pos %.1f (rtt %.0f ms)" % (lamp.host, tl["pos"], (t1 - t0) * 1000))
+                parts.append("%s pos %.3f (rtt %.0f ms)" % (lamp.host, tl["pos"], (t1 - t0) * 1000))
             if len(starts) == 2:
                 d = (starts[lamps[1].host] - starts[lamps[0].host]) * 1000
                 per_round.append(d)
@@ -162,7 +162,7 @@ def main(argv=None):
         out("%s: start known to %s, median rtt %.0f ms" % (
             h, "%.0f ms" % width[h], statistics.median(rtts[h]) * 1000))
     if per_round:
-        out("per-round midpoint differences: %+.0f .. %+.0f ms (each with up to 100 ms of rounding)"
+        out("per-round midpoint differences: %+.0f .. %+.0f ms"
             % (min(per_round), max(per_round)))
     out("difference of the middles: %.1f ms" % diff)
     out("largest difference the readings allow: %.1f ms (limit %.1f ms = %.0f + half round trip %.1f)"

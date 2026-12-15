@@ -2888,7 +2888,7 @@
             "properties": {
               "pos": {
                 "type": "number",
-                "description": "Position in seconds, one decimal."
+                "description": "Position in seconds, to the millisecond."
               },
               "len": {
                 "type": "number",

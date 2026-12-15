@@ -1036,11 +1036,12 @@ static esp_err_t state_get_handler(httpd_req_t *req)
     char scene_json[48] = "null";
     if (scene_api_current(scene, sizeof(scene))) snprintf(scene_json, sizeof(scene_json), "\"%s\"", scene);
 
-    // A timed scene that runs or waits: where it is, in seconds.
+    // A timed scene that runs or waits: where it is, in seconds (pos to the
+    // millisecond, so lamps can be compared within tens of ms).
     char timeline[96] = "null";
     scene_run_status_t tl;
     if (scene_run_status(&tl))
-        snprintf(timeline, sizeof(timeline), "{\"pos\":%.1f,\"len\":%.1f,\"loop\":%s,\"waiting\":%s}",
+        snprintf(timeline, sizeof(timeline), "{\"pos\":%.3f,\"len\":%.1f,\"loop\":%s,\"waiting\":%s}",
                  tl.pos_ms / 1000.0, tl.len_ms / 1000.0, tl.loop ? "true" : "false", tl.waiting ? "true" : "false");
 
     char resp[448];

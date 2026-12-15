@@ -202,7 +202,7 @@ effect or image must be on the lamp: if it is not, activation answers `404`
 nothing — no run, nothing saved, the current scene unchanged.
 
 - While it runs, `GET /api/state` reports
-  `"timeline": {"pos": <s, one decimal>, "len": <s>, "loop": bool, "waiting": bool}`
+  `"timeline": {"pos": <s, to the millisecond>, "len": <s>, "loop": bool, "waiting": bool}`
   (`len` is the loop length, or the end of the last cue's fade) and keeps
   `scene` at the scene's name whatever the cues switch to; `timeline` is
   `null` otherwise.
