@@ -203,7 +203,7 @@ static bool waiting(int32_t *next_ms)
 }
 
 // Under s_lock: a loop started without the clock moves to the clock position
-// once the clock is there (looked for at most once a second).
+// once the clock is there (looked for once a second: run_step wakes for it).
 static void follow_clock(void)
 {
     if (s_wall || s_doc->loop_ms == 0 || sr_timer_ms() - s_clock_checked_ms < MAX_WAIT_MS) return;
@@ -275,6 +275,13 @@ static bool run_step(int32_t *next_ms)
     int64_t spent = now.pos_ms - p.pos_ms;
     if (spent < 0 && s_doc->loop_ms > 0) spent += s_doc->loop_ms;   // the loop wrapped
     int64_t next = now.ended || ahead < 0 ? 1 : ahead - spent;
+    // A loop without the clock wakes when its next look for the clock is due:
+    // a step that came early (a cue, the wrap) skips the look, and the step
+    // after it could otherwise be a second later, ~2 s after the clock came.
+    if (!s_wall && s_doc->loop_ms > 0) {
+        int64_t look = s_clock_checked_ms + MAX_WAIT_MS - sr_timer_ms();
+        if (look < next) next = look;
+    }
     *next_ms = (int32_t)(next < 1 ? 1 : next > MAX_WAIT_MS ? MAX_WAIT_MS : next);
     return publish;
 }
