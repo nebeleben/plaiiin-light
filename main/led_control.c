@@ -77,6 +77,11 @@ static int  s_serp_axis  = 0;     // 0 horizontal, 1 vertical
 // The painting-active flag lets set_all_impl() (which normally rejects writes
 // when s_power_on==false) keep accepting frames during a fade-out, so JS-mode
 // fades the live animation rather than freezing on the last frame.
+//
+// Painters only read the fade (fade_observe_scale_q16); the fade task alone
+// settles it when it lands, so its completion is seen exactly once whoever
+// paints. Settling and arming both run under s_power_mutex: the end of an
+// older fade never acts after a newer power command.
 #define FADE_Q16_FULL       65535
 #define FADE_TICK_MS        20      // ~50 Hz repaint during fades — smooth
 #define FADE_DEFAULT_ON_MS  600
@@ -85,6 +90,8 @@ static int  s_serp_axis  = 0;     // 0 horizontal, 1 vertical
 
 static uint16_t s_fade_on_ms  = FADE_DEFAULT_ON_MS;
 static uint16_t s_fade_off_ms = FADE_DEFAULT_OFF_MS;
+// The scale while no fade is armed. The fields below change together, under
+// s_fade_mux, so a painter never reads half of a re-armed fade.
 static volatile uint16_t s_fade_scale_q16 = FADE_Q16_FULL;
 static volatile int8_t   s_fade_dir = 0;          // +1 fading in, -1 fading out, 0 idle
 static volatile uint16_t s_fade_start_scale = FADE_Q16_FULL;
@@ -92,6 +99,12 @@ static volatile uint32_t s_fade_start_ms = 0;
 static volatile uint16_t s_fade_duration_ms = 0;
 static volatile bool     s_painting_active = false;
 static TaskHandle_t      s_fade_task_handle = NULL;
+static portMUX_TYPE      s_fade_mux = portMUX_INITIALIZER_UNLOCKED;
+// Held by led_control_power / _power_snap and by the fade task while it
+// settles a landed fade and runs its completion (strip clear + callback).
+// Painters never take it: the callback may wait for the painting task to end.
+static SemaphoreHandle_t s_power_mutex = NULL;
+static StaticSemaphore_t s_power_mutex_buf;
 // Last wall-time some *external* writer (JS player, API color set, stream
 // frame) called into the paint API. The fade task uses this to stay out of
 // the way: in JS mode an animator is repainting ~30 Hz, so the fade task
@@ -117,11 +130,21 @@ static inline void render_unlock(void)
 {
     if (s_render_mutex) xSemaphoreGiveRecursive(s_render_mutex);
 }
+// Order: s_power_mutex before s_render_mutex, never the other way round.
+static inline void power_lock(void)
+{
+    if (s_power_mutex) xSemaphoreTakeRecursive(s_power_mutex, portMAX_DELAY);
+}
+static inline void power_unlock(void)
+{
+    if (s_power_mutex) xSemaphoreGiveRecursive(s_power_mutex);
+}
 
 // Forward decls — definitions live below led_control_init() so the fade
 // machinery groups visually with led_control_power().
 static void fade_task(void *arg);
 static void fade_arm(int8_t dir, uint16_t duration_ms);
+static void fade_pin(uint16_t scale_q16);
 static uint16_t fade_observe_scale_q16(int8_t *out_completed_dir);
 static inline uint32_t now_ms(void);
 
@@ -357,6 +380,7 @@ esp_err_t led_control_init(int gpio_pin, int clk_pin, int led_count, const char 
             return ESP_ERR_NO_MEM;
         }
     }
+    if (!s_power_mutex) s_power_mutex = xSemaphoreCreateRecursiveMutexStatic(&s_power_mutex_buf);
     s_led_count = led_count;
     load_last_color();
     s_brightness = (uint8_t)config_get_i32_or(NVS_KEY_BRIGHTNESS, 255);
@@ -415,10 +439,12 @@ esp_err_t led_control_init(int gpio_pin, int clk_pin, int led_count, const char 
     xTaskCreate(fade_task, "led_fade", 2048, NULL, 5, &s_fade_task_handle);
 
     // Boot: lamp comes up powered, fading in from black to the saved colour.
+    power_lock();
     s_power_on = true;
     s_painting_active = true;
-    s_fade_scale_q16 = 0;
+    fade_pin(0);
     fade_arm(+1, s_fade_on_ms);
+    power_unlock();
     ESP_LOGI(TAG, "LED driver '%s' initialized: %d LEDs on GPIO %d (clk %d), brightness=%d max_bright=%d max_ma=%lu fade=%u/%u ms",
              s_led_type, led_count, gpio_pin, clk_pin,
              s_brightness, s_max_brightness, (unsigned long)s_max_current_ma,
@@ -582,31 +608,30 @@ static inline uint32_t now_ms(void)
     return (uint32_t)(esp_timer_get_time() / 1000);
 }
 
-// Lazy scale read: computes the eased scale at NOW based on the armed fade
-// state. Painters call this on every frame so each render uses an up-to-date
-// scale (no separate ticker fighting the JS player). When the fade reaches
-// its rail this function settles the rail and clears s_fade_dir; the dir
-// observed at completion is reported via *out_completed_dir so the fade task
-// can do the post-fade cleanup (strip clear, callback) exactly once. Most
-// callers pass NULL — they don't care about completion events.
-static uint16_t fade_observe_scale_q16(int8_t *out_completed_dir)
+// Lazy scale read: computes the eased scale at NOW from the armed fade.
+// Painters call this on every frame so each render uses an up-to-date scale
+// (no separate ticker fighting the JS player). It only reads: a landed fade
+// gives its rail here, but only the fade task settles it (fade_settle), so the
+// completion is never taken by a painter. *out_landed_dir (may be NULL): the
+// dir of an armed fade that has reached its rail, else 0.
+static uint16_t fade_observe_scale_q16(int8_t *out_landed_dir)
 {
-    if (out_completed_dir) *out_completed_dir = 0;
+    portENTER_CRITICAL(&s_fade_mux);
     int8_t dir = s_fade_dir;
-    if (dir == 0) return s_fade_scale_q16;
-
-    uint32_t elapsed = now_ms() - s_fade_start_ms;
-    uint16_t dur = s_fade_duration_ms;
+    uint16_t idle = s_fade_scale_q16;
     int32_t start = s_fade_start_scale;
+    uint32_t start_ms = s_fade_start_ms;
+    uint16_t dur = s_fade_duration_ms;
+    portEXIT_CRITICAL(&s_fade_mux);
+    if (out_landed_dir) *out_landed_dir = 0;
+    if (dir == 0) return idle;
+
+    uint32_t elapsed = now_ms() - start_ms;
     int32_t target = (dir > 0) ? FADE_Q16_FULL : 0;
 
     if (dur == 0 || elapsed >= dur) {
-        // Landed on the rail. Settle exactly once.
-        uint16_t final = (uint16_t)target;
-        s_fade_scale_q16 = final;
-        s_fade_dir = 0;
-        if (out_completed_dir) *out_completed_dir = dir;
-        return final;
+        if (out_landed_dir) *out_landed_dir = dir;
+        return (uint16_t)target;
     }
 
     float p = (float)elapsed / (float)dur;
@@ -619,8 +644,49 @@ static uint16_t fade_observe_scale_q16(int8_t *out_completed_dir)
     int32_t scale = start + (int32_t)(delta_e16 >> 16);
     if (scale < 0) scale = 0;
     if (scale > FADE_Q16_FULL) scale = FADE_Q16_FULL;
-    s_fade_scale_q16 = (uint16_t)scale;
     return (uint16_t)scale;
+}
+
+// Pins the scale with no fade armed. Caller holds s_power_mutex.
+static void fade_pin(uint16_t scale_q16)
+{
+    portENTER_CRITICAL(&s_fade_mux);
+    s_fade_scale_q16 = scale_q16;
+    s_fade_dir = 0;
+    portEXIT_CRITICAL(&s_fade_mux);
+}
+
+// One fade-task step: once the armed fade has landed, settles it and runs its
+// completion — for a fade-out the strip clear and the end of painting — then
+// the callback, all under s_power_mutex, so no power command lands between
+// "this fade has landed" and its completion. True while a fade is still
+// running; false once none is armed (settled here, or cancelled by a snap).
+static bool fade_settle(void)
+{
+    power_lock();
+    int8_t landed = 0;
+    fade_observe_scale_q16(&landed);
+    if (landed == 0) {
+        bool running = s_fade_dir != 0;
+        power_unlock();
+        return running;
+    }
+    fade_pin(landed > 0 ? FADE_Q16_FULL : 0);
+    if (landed < 0) {
+        // Fade-OUT done — clear strip, drop painting flag, notify.
+        // Also drop the cached frame buffer: the next fade-in's
+        // pre-JS window (the few ms before the new JS task spawns
+        // and starts painting) should fall through to a uniform
+        // last_color paint, NOT replay the stale last JS frame.
+        render_lock();
+        s_painting_active = false;
+        s_has_frame_buffer = false;
+        backend_clear();
+        render_unlock();
+    }
+    if (s_fade_done_cb) s_fade_done_cb(landed < 0);
+    power_unlock();
+    return false;
 }
 
 // Fade driver. Sleeps on its own notification when idle. While a fade is
@@ -638,27 +704,7 @@ static void fade_task(void *arg)
     (void)arg;
     while (1) {
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-        while (1) {
-            int8_t completed_dir = 0;
-            fade_observe_scale_q16(&completed_dir);
-            if (completed_dir != 0) {
-                if (completed_dir < 0) {
-                    // Fade-OUT done — clear strip, drop painting flag, notify.
-                    // Also drop the cached frame buffer: the next fade-in's
-                    // pre-JS window (the few ms before the new JS task spawns
-                    // and starts painting) should fall through to a uniform
-                    // last_color paint, NOT replay the stale last JS frame.
-                    render_lock();
-                    s_painting_active = false;
-                    s_has_frame_buffer = false;
-                    backend_clear();
-                    render_unlock();
-                    if (s_fade_done_cb) s_fade_done_cb(true);
-                } else {
-                    if (s_fade_done_cb) s_fade_done_cb(false);
-                }
-                break;
-            }
+        while (fade_settle()) {
             // Mid-fade. Repaint only if no external writer has touched the
             // strip recently — JS player paints ~30 ms apart, so a 60 ms gate
             // keeps us out of its way while still driving API-mode fades.
@@ -671,12 +717,14 @@ static void fade_task(void *arg)
     }
 }
 
+// Caller holds s_power_mutex.
 static void fade_arm(int8_t dir, uint16_t duration_ms)
 {
     if (duration_ms == 0) {
         // Snap path through the fade machinery: jump to target, paint once.
-        s_fade_scale_q16 = (dir > 0) ? FADE_Q16_FULL : 0;
-        s_fade_dir = 0;
+        // The fade ends here, so its completion runs here too (in the
+        // caller's task): without it a power-off stopped nothing.
+        fade_pin((dir > 0) ? FADE_Q16_FULL : 0);
         if (dir > 0) {
             apply_frame_buffer();
         } else {
@@ -685,12 +733,17 @@ static void fade_arm(int8_t dir, uint16_t duration_ms)
             backend_clear();
             render_unlock();
         }
+        if (s_fade_done_cb) s_fade_done_cb(dir < 0);
         return;
     }
-    s_fade_start_scale = s_fade_scale_q16;
+    // Reverse from wherever the scale is now (mid fade-out → fade-in).
+    uint16_t from = fade_observe_scale_q16(NULL);
+    portENTER_CRITICAL(&s_fade_mux);
+    s_fade_start_scale = from;
     s_fade_start_ms = now_ms();
     s_fade_duration_ms = duration_ms;
     s_fade_dir = dir;
+    portEXIT_CRITICAL(&s_fade_mux);
     s_fade_arm_count++;
     if (s_fade_task_handle) {
         xTaskNotifyGive(s_fade_task_handle);
@@ -700,6 +753,7 @@ static void fade_arm(int8_t dir, uint16_t duration_ms)
 esp_err_t led_control_power(bool on)
 {
     if (!backend_ready()) return ESP_ERR_INVALID_STATE;
+    power_lock();
     if (on) {
         // If we were mid-fade-out, the strip is still being painted (scale > 0)
         // and s_power_on is already false — flipping back to on cancels the
@@ -714,6 +768,7 @@ esp_err_t led_control_power(bool on)
         s_painting_active = true;
         fade_arm(-1, s_fade_off_ms);
     }
+    power_unlock();
     ESP_LOGI(TAG, "Power %s (fade %ums)", on ? "ON" : "OFF",
              on ? s_fade_on_ms : s_fade_off_ms);
     return ESP_OK;
@@ -725,8 +780,8 @@ esp_err_t led_control_power_snap(bool on)
     // Cancel any in-flight fade and pin scale at the target. System flashes
     // (factory-reset confirm, long-press warning, stream-mode auto-wake) need
     // the visual to land immediately, not animate.
-    s_fade_dir = 0;
-    s_fade_scale_q16 = FADE_Q16_FULL;
+    power_lock();
+    fade_pin(FADE_Q16_FULL);
     s_power_on = on;
     if (on) {
         s_painting_active = true;
@@ -737,6 +792,7 @@ esp_err_t led_control_power_snap(bool on)
         backend_clear();
         render_unlock();
     }
+    power_unlock();
     ESP_LOGI(TAG, "Power %s (snap)", on ? "ON" : "OFF");
     return ESP_OK;
 }
@@ -1017,7 +1073,7 @@ void led_control_fade_debug(led_fade_debug_t *out)
 {
     if (!out) return;
     int8_t dir = s_fade_dir;
-    out->scale_q16 = s_fade_scale_q16;
+    out->scale_q16 = fade_observe_scale_q16(NULL);
     out->dir = dir;
     out->duration_ms = s_fade_duration_ms;
     out->elapsed_ms = (dir != 0) ? (now_ms() - s_fade_start_ms) : 0;

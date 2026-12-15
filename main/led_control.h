@@ -115,10 +115,14 @@ void     led_control_set_fade_durations(uint16_t on_ms, uint16_t off_ms);
 uint16_t led_control_get_fade_on_ms(void);
 uint16_t led_control_get_fade_off_ms(void);
 
-/** Fade-completion callback. Fires from the fade task once a power-fade
- *  finishes. was_off==true means a fade-OUT just completed and the strip
+/** Fade-completion callback. Fires once per power-fade that finishes: from
+ *  the fade task, or with a fade time of 0 from led_control_power() itself.
+ *  Not for a fade that a newer power command (or a snap) replaced.
+ *  was_off==true means a fade-OUT just completed and the strip
  *  has been cleared — light_api uses this to stop the JS player only
- *  after the live animation has finished dimming. NULL clears the cb. */
+ *  after the live animation has finished dimming. Runs with the power lock
+ *  held: it must not wait for a task that calls led_control_power().
+ *  NULL clears the cb. */
 typedef void (*led_fade_complete_cb_t)(bool was_off);
 void led_control_set_fade_complete_cb(led_fade_complete_cb_t cb);
 
