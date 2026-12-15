@@ -219,11 +219,11 @@ static void hc_player_task(void *arg)
     if (s_eff && s_eff->deinit) s_eff->deinit();
 
     free(frame); free(phys);
+    ESP_LOGI(TAG, "Hardcoded player stopped");
     s_eff = NULL;
     s_current_name[0] = '\0';
     s_running = false;
-    s_task = NULL;
-    ESP_LOGI(TAG, "Hardcoded player stopped");
+    s_task = NULL;   /* last: a start waits for this */
     vTaskDelete(NULL);
 }
 
@@ -241,6 +241,10 @@ esp_err_t hardcoded_runtime_start_at(const hardcoded_effect_t *eff, int fps,
         if (!s_lock) return ESP_ERR_NO_MEM;
     }
     hardcoded_runtime_stop();   /* idempotent */
+    /* Never a second player task: the old one shares the effect's buffers
+     * and state. It has been told to stop and goes on its own; until then the
+     * start fails and the caller keeps what it had. */
+    if (s_task != NULL) return ESP_ERR_TIMEOUT;
 
     xSemaphoreTake(s_lock, portMAX_DELAY);
     s_start_elapsed = elapsed_ms;
@@ -278,9 +282,10 @@ void hardcoded_runtime_set_clock(uint32_t elapsed_ms)
 
 void hardcoded_runtime_stop(void)
 {
-    if (!s_running) return;
     s_running = false;
-    /* Wait briefly for the task to exit so a follow-up start() doesn't race. */
+    /* Wait briefly for the task to exit so a follow-up start() doesn't race;
+     * also for a task an earlier stop already gave up on (s_task is cleared
+     * only by the task itself, as its last step). */
     for (int i = 0; i < 50 && s_task != NULL; i++) {
         vTaskDelay(pdMS_TO_TICKS(10));
     }

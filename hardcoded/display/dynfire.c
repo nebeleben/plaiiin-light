@@ -251,9 +251,13 @@ esp_err_t dynfire_render_frame(int w, int h, led_color_t *frame, uint32_t time_m
 
     float speed = dynfire_params[DYNFIRE_PARAM_speed];
     if (speed <= 0.f) speed = 0.5f;
-    uint32_t dt_ms = (s_last_ms == 0) ? 0 : (time_ms - s_last_ms);
+    /* A clock that moved back (a timed scene re-bases it) counts as no time
+     * passed; a long step forward refills the rows once at most. */
+    int32_t step_ms = (int32_t)(time_ms - s_last_ms);
+    uint32_t dt_ms = (s_last_ms == 0 || step_ms < 0) ? 0 : (uint32_t)step_ms;
     s_last_ms = time_ms;
     s_phase += (float)dt_ms * 0.001f * speed;
+    if (s_phase > (float)s_h) s_phase = (float)s_h;
     while (s_phase >= 1.f) {
         shift_up();
         generate_next_row();

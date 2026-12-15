@@ -379,6 +379,10 @@ static esp_err_t start_task(int fps, bool clocked, uint32_t elapsed_ms, uint32_t
                             const char *params_json)
 {
     js_player_stop();
+    /* Never a second player task: the old one still reads s_current_name and
+     * the shared state. It has been told to stop and goes on its own; until
+     * then the start fails and the caller keeps what it had. */
+    if (s_task != NULL) return ESP_ERR_TIMEOUT;
 
     xSemaphoreTake(s_lock, portMAX_DELAY);
     s_fps = fps > 0 ? fps : JS_DEFAULT_FPS;
@@ -409,6 +413,7 @@ esp_err_t js_player_start(const char *source, int fps)
      * (js_api_play) is expected to set_current_name before invoking start. */
     (void) source;
     js_player_stop();
+    if (s_task != NULL) return ESP_ERR_TIMEOUT;   /* see start_task */
     if (!led_control_is_on()) led_control_enable();
     return start_task(fps, false, 0, 0, NULL);
 }
@@ -455,7 +460,8 @@ bool js_player_param_is_switch(const char *name)
 
 void js_player_stop(void)
 {
-    if (!s_running) return;
+    /* Also waits for a task an earlier stop already gave up on (s_task is
+     * cleared only by the task itself, as its last step). */
     s_running = false;
     for (int i = 0; i < 50 && s_task != NULL; i++) {
         vTaskDelay(pdMS_TO_TICKS(20));
@@ -604,6 +610,7 @@ static void c_bench_task(void *arg)
 esp_err_t js_player_start_cbench(int mode, int fps)
 {
     js_player_stop();
+    if (s_task != NULL) return ESP_ERR_TIMEOUT;   /* see start_task */
     if (!led_control_is_on()) led_control_enable();
     xSemaphoreTake(s_lock, portMAX_DELAY);
     s_fps = fps > 0 ? fps : JS_DEFAULT_FPS;
