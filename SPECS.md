@@ -261,8 +261,11 @@ timed scenes): lamps with the time start together at `startAt` (at most
 the start, and the answer adds `timed`, `clock` and `power`. The timeline
 owns the `time` of the effect it shows; where that goes back by more than a
 second (a loop's wrap, or a scene started on the script already playing) a
-script effect begins again with fresh state, while a hardcoded effect
-carries on and takes the step back as no time passed. A running loop
+script effect begins again with fresh state — only while the lamp is lit;
+during a fade-out it is only moved back, and a dark lamp starts it at the
+timeline's `time` when switched on — while a hardcoded effect carries on
+from the earlier `time` (the fire family looks as if no time had passed, a
+carousel goes back to an earlier slot). A running loop
 resumes after a reboot (at the clock position once the lamp has the time),
 a run-once scene shows its final look instead; an AI key's brightness cap
 holds for the whole run.
@@ -446,8 +449,11 @@ receiver already running the named script isn't re-started.
 kind 1): every member that has a scene of that name activates its own copy,
 then the usual snapshot follows. A **timed scene** (lamps with
 `timedScenes`) is announced by kind 1 and then kind 3 — scene name, start
-time (unix ms, 0 = none) and the `"on": true` request — and no snapshot;
-kind 3 goes out three times over ~230 ms with the same sequence number, so a
+time (unix ms, 0 = none) and the `"on": true` request — and no snapshot
+of the start (a snapshot or tunes still pending from a change made just
+before go out first); the `"on": true` request rides only in kind 3, so an
+off member on older firmware or without the player stays off; kind 3 goes
+out three times over ~230 ms with the same sequence number, so a
 lost copy costs nothing and a member that got one drops the others.
 Without a `startAt` the origin starts at now + 500 ms when it has the time
 (at once, start time 0, without it). Each member with the player starts its
@@ -462,7 +468,12 @@ ends by a change (manual, a plain scene, saving or deleting it) makes the
 member send a snapshot at once and twice more, ~200 ms apart, so a member
 still in its run ends it even when the same snapshot also switched power
 (the first it gets is taken as power only, a later one as the look); a timed
-start on that member, or a scene start heard from a peer, cancels the rest. Byte
+start on that member, or a scene start heard from a peer, cancels the rest.
+A timed start made on one member within about 0.3 s of a run ended by hand
+on another (also by saving or deleting the running scene there) can be
+ended again by that member's first snapshot; it is started again by hand,
+and a client that saves to several members waits about 600 ms before
+starting. Byte
 layout in [`docs/protocol.md`](docs/protocol.md#extension-packets--plsw-v2-270).
 
 **NVS block** (survives OTA and USB reflash unless the `nvs` partition

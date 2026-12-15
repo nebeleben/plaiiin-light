@@ -65,8 +65,9 @@ void light_api_get_persistent_mode(char *out, size_t out_len);
 //   off | size | field
 //   ----|------|------
 //     0 |   24 | magic, version = 2, swarm id, origin, seq, hop (as v1)
-//    24 |    1 | kind: 1 = scene activated, 2 = tunes (params)
-//    25 |    1 | name length L (1-32): the scene name (kind 1) or the
+//    24 |    1 | kind: 1 = scene activated, 2 = tunes (params),
+//               3 = timed scene started (lamps with the player)
+//    25 |    1 | name length L (1-32): the scene name (kinds 1 and 3) or the
 //               effect name (kind 2); L = 0 in kind 1 = "the scene ended"
 //    26 |    L | name
 //   kind 2 only, after the name:

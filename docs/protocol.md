@@ -200,12 +200,17 @@ its seed from the scene and the cue; an effect that is already running is
 moved to the timeline's `time` without a restart. When that would move a
 script effect's `time` back by more than a second (a loop's wrap, or a scene
 started on a script that has been playing), the script begins again — fresh
-state, the look's seed and tunes — because its state may hold earlier times;
-a hardcoded effect carries on from the earlier `time`. A cue naming an effect or image the lamp
-does not have is skipped; the rest of it still applies. The start look's own
-effect or image must be on the lamp: if it is not, activation answers `404`
-(`no such script` / `no such image`) exactly like a plain scene and starts
-nothing — no run, nothing saved, the current scene unchanged.
+state, the look's seed and tunes — because its state may hold earlier times.
+It begins again only while the lamp is lit: during a fade-out it is only
+moved to the earlier `time`, and a dark lamp starts it at the timeline's
+`time` when switched on. A hardcoded effect carries on from the earlier `time`
+(what that shows depends on the effect: the fire family looks as if no time
+had passed, a carousel goes back to an earlier slot). A cue naming an effect
+or image the lamp does not have is skipped; the rest of it still applies.
+The start look's own effect or image must be on the lamp: if it is not,
+activation answers `404` (`no such script` / `no such image`) exactly like a
+plain scene and starts nothing — no run, nothing saved, the current scene
+unchanged.
 
 - While it runs, `GET /api/state` reports
   `"timeline": {"pos": <s, to the millisecond>, "len": <s>, "loop": bool, "waiting": bool}`
@@ -230,7 +235,12 @@ nothing — no run, nothing saved, the current scene unchanged.
   origin picks now + 500 ms); a power change on any member switches all of
   them and the runs go on, any other manual change ends the run on every
   member, and a member without a scene of that name is left alone (see
-  [Extension packets](#extension-packets--plsw-v2-270), kind 3).
+  [Extension packets](#extension-packets--plsw-v2-270), kind 3). A timed
+  start made on one member within about 0.3 s of a run ended by hand on
+  another member — also by saving or deleting the running scene there — can
+  be ended again on the starting member by that other member's first state
+  snapshot; start it again. A client that saves a scene to several members
+  and then starts it waits about 600 ms after the last save.
 - **Reboot and power cut.** While a run plays the lamp keeps one record in
   NVS — the scene's name and the brightness cap it was started with —
   written once at the start and erased once when the run ends (no
@@ -287,12 +297,15 @@ body asked, `kept` left as it was. A client that gets no `power` field
 `startAt is more than a minute ahead`, `on must be true or false`, and
 nothing is applied.
 
-Activation applies the fields in the order the lamp needs — content
-(script/image/mode), params, brightness, power (only when the scene sets
-`on`), then colour — through the same
-paths as manual control, so it persists and mirrors to MQTT and the swarm
-exactly as if the user had clicked through it. Names are 1–32 of `A-Z a-z 0-9
-_ -`.
+Activation of a plain scene applies the fields in the order the lamp needs
+— content (script/image/mode), params, brightness, power (only when the
+scene sets `on`), then colour — through the same paths as manual control, so
+it persists and mirrors to MQTT and the swarm exactly as if the user had
+clicked through it. A timed scene does not: its run saves only what
+[Playing a timed scene](#scenes-apiscenes) lists, publishes MQTT at cuts and
+when a glide ends, and reaches the swarm only as kind 1 and kind 3 (see
+[Extension packets](#extension-packets--plsw-v2-270)), never as a state
+snapshot. Names are 1–32 of `A-Z a-z 0-9 _ -`.
 
 **Current scene (2.7.0).** After an activation, `GET /api/state` reports
 `"scene": "<name>"` for as long as the lamp still shows what the scene put up:
@@ -611,7 +624,10 @@ and HMAC rules.
 - **Timed scene started (kind 3, lamps with `timedScenes`):** a lamp that
   starts a [timed scene](#scenes-apiscenes) sends kind 1 with its name (a
   member on older firmware activates its own copy's start look from that,
-  and ignores kind 3) and then kind 3 — and **no** v1 snapshot. Kind 3
+  and ignores kind 3) and then kind 3 — and **no** v1 snapshot of the
+  start. A snapshot or tunes still waiting to go out from a change made just
+  before the start (a brightness set, then the scene within 100 ms) are sent
+  first, so they cannot end the members' new runs. Kind 3
   goes out three times with the **same** `seq`: ~30 ms after kind 1, then
   ~100 ms and ~200 ms later (a lost kind 3 is not healed by any later
   packet); a member that got one drops the others at the replay check, so
@@ -620,15 +636,17 @@ and HMAC rules.
   activation had no `startAt` and the lamp has the time, it starts the run
   itself at now + 500 ms and sends that time, so the members can meet it;
   a lamp without the time starts at once and sends `0`. Flag bit 0 is the
-  activation's `"on": true`. A member with the player ignores kind 1 when
-  its own scene of that name is timed; on kind 3 it starts its **own**
-  timed scene of that name at that start time, with that power request and
-  no brightness cap (a member without the time, or start time `0`: on
-  arrival). A member that has no scene of that name, or a plain one, does
-  nothing on kind 3. A scene whose start look is missing on the origin is
-  refused there (`404`) and nothing is sent. Lamps built without the player
-  send and handle no kind 3, and honour kind 1 as before, also for a timed
-  document.
+  activation's `"on": true`; that power request travels only in kind 3, so a
+  member on older firmware, or one built without the player, that was off
+  stays off (it activates its copy from kind 1 without it). A member with
+  the player ignores kind 1 when its own scene of that name is timed; on
+  kind 3 it starts its **own** timed scene of that name at that start time,
+  with that power request and no brightness cap (a member without the
+  time, or start time `0`: on arrival). A member that has no scene of that
+  name, or a plain one, does nothing on kind 3. A scene whose start look is
+  missing on the origin is refused there (`404`) and nothing is sent. Lamps
+  built without the player send and handle no kind 3, and honour kind 1 as
+  before, also for a timed document.
 - **While a timed scene runs or waits:** the timeline sends nothing, and a
   run that ends by itself sends nothing. A v1 snapshot that arrives then is
   a change made by hand on a member: if its `on` differs from the lamp's,
