@@ -25,6 +25,7 @@
 
 #include <string.h>
 #include <stdio.h>
+#include <stdlib.h>   /* atof */
 
 #define WB(buf, off, max, val, n) do { \
     if ((off) + (n) > (max)) return -1; \
@@ -104,6 +105,29 @@ int plbc_serialize(const plbc_program_t *prog, uint8_t *buf, size_t buf_size)
     }
 
     return (int)off;
+}
+
+static size_t str_size(const char *s, size_t max_str)
+{
+    size_t n = strlen(s);
+    return 1 + (n > max_str ? max_str : n);
+}
+
+/* Exactly what plbc_serialize() writes for this program: a few hundred bytes
+ * for a small effect, under 7 KB for the largest the struct can hold. */
+size_t plbc_serialized_size(const plbc_program_t *prog)
+{
+    if (!prog) return 0;
+    size_t n = 14 + prog->code_size;
+    for (int i = 0; i < prog->n_params; i++) {
+        const plbc_param_t *p = &prog->params[i];
+        n += str_size(p->name, PLBC_MAX_NAME - 1) + 4 * 4 + str_size(p->desc, PLBC_MAX_DESC - 1) + 1;
+    }
+    for (int i = 0; i < prog->n_frame_state; i++)
+        n += str_size(prog->frame_state_defs[i].name, PLBC_MAX_NAME - 1) + 4;
+    for (int i = 0; i < prog->n_pixel_state; i++)
+        n += str_size(prog->pixel_state_defs[i].name, PLBC_MAX_NAME - 1) + 4;
+    return n;
 }
 
 /* Read counterparts. Each returns the new offset or -1 on overflow. */

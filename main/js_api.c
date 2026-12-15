@@ -20,7 +20,18 @@
 
 static const char *TAG = "js_api";
 
-#define MAX_BC_BYTES (16 * 1024)
+// The program as .bc bytes in a block of exactly its size (a few hundred
+// bytes for a small effect, under 7 KB for the largest), or NULL when memory
+// is short. Never a worst-case buffer: this runs while an effect is playing
+// and the caller still holds the 7 KB program. The caller frees the block.
+static uint8_t *serialize_program(const plbc_program_t *prog, int *n_bc)
+{
+    size_t need = plbc_serialized_size(prog);
+    uint8_t *bc = (uint8_t *)malloc(need);
+    if (!bc) return NULL;
+    *n_bc = plbc_serialize(prog, bc, need);
+    return bc;
+}
 
 #define MAX_UPLOAD_BYTES (48 * 1024)
 
@@ -305,10 +316,9 @@ static esp_err_t apply_params(const char *name, const char *body, size_t len, bo
     }
     free(bc);
     plbc_apply_params_json(prog, body, len);
-    /* Heap, not stack — httpd/NimBLE task stacks are small; MAX_BC_BYTES is 16 KB. */
-    uint8_t *out_bc = (uint8_t *)malloc(MAX_BC_BYTES);
+    int n_bc = 0;
+    uint8_t *out_bc = serialize_program(prog, &n_bc);
     if (!out_bc) { free(prog); return ESP_FAIL; }
-    int n_bc = plbc_serialize(prog, out_bc, MAX_BC_BYTES);
     if (n_bc > 0) js_storage_write_bc(name, out_bc, (size_t)n_bc);
     free(out_bc);
     free(prog);
@@ -445,10 +455,9 @@ int js_api_write_script(const char *name, const char *body, size_t len,
         if (err_buf && err_len) snprintf(err_buf, err_len, "compile: %s", cerr[0] ? cerr : "?");
         return 0;
     }
-    /* Heap, not stack — MAX_BC_BYTES is 16 KB; HTTP task stack is ~4 KB. */
-    uint8_t *bc = (uint8_t *)malloc(MAX_BC_BYTES);
+    int n_bc = 0;
+    uint8_t *bc = serialize_program(prog, &n_bc);
     if (!bc) { free(prog); if (err_buf && err_len) snprintf(err_buf, err_len, "oom"); return 0; }
-    int n_bc = plbc_serialize(prog, bc, MAX_BC_BYTES);
     free(prog);
     if (n_bc <= 0) {
         free(bc);
@@ -524,10 +533,9 @@ static esp_err_t write_handler(httpd_req_t *req)
         }
         free(bc);
         plbc_apply_params_json(prog, body, body_len);
-        /* Heap, not stack — httpd task stack is ~4 KB; MAX_BC_BYTES is 16 KB. */
-        uint8_t *out_bc = (uint8_t *)malloc(MAX_BC_BYTES);
+        int n_bc = 0;
+        uint8_t *out_bc = serialize_program(prog, &n_bc);
         if (!out_bc) { free(prog); free(body); return send_err_json(req, 500, "oom"); }
-        int n_bc = plbc_serialize(prog, out_bc, MAX_BC_BYTES);
         if (n_bc > 0) js_storage_write_bc(name, out_bc, (size_t)n_bc);
         free(out_bc);
         /* Push live values into the running player if it's playing this script. */
@@ -580,9 +588,9 @@ static esp_err_t compile_handler(httpd_req_t *req)
         free(prog);
         return send_err_json(req, 400, cerr[0] ? cerr : "compile failed");
     }
-    uint8_t *bc = (uint8_t *)malloc(MAX_BC_BYTES);
+    int n = 0;
+    uint8_t *bc = serialize_program(prog, &n);
     if (!bc) { free(prog); return send_err_json(req, 500, "oom"); }
-    int n = plbc_serialize(prog, bc, MAX_BC_BYTES);
     free(prog);
     if (n <= 0) { free(bc); return send_err_json(req, 500, "bytecode too large"); }
     httpd_resp_set_type(req, "application/octet-stream");

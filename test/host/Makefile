@@ -8,3 +8,4 @@ test:
 	cc -std=c11 -Wall -Werror -I../../main ../../main/scene_order.c test_single_button.c -o $(TMPDIR)/test_single_button && $(TMPDIR)/test_single_button
 	cc -std=c11 -Wall -Werror -I../../main test_time_policy.c -o $(TMPDIR)/test_time_policy && $(TMPDIR)/test_time_policy
 	cc -std=c11 -Wall -Werror -I../../main -I$(CJSON) $(CJSON)/cJSON.c test_timeline.c -o $(TMPDIR)/test_timeline && $(TMPDIR)/test_timeline
+	cc -std=c11 -Wall -Werror -Istubs -I../../components/plbc ../../components/plbc/serialize.c test_plbc_serialize.c -o $(TMPDIR)/test_plbc_serialize && $(TMPDIR)/test_plbc_serialize

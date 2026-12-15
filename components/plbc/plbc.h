@@ -232,6 +232,11 @@ esp_err_t plbc_load(const uint8_t *buf, size_t buf_len,
  * written or -1 on overflow. */
 int plbc_serialize(const plbc_program_t *prog, uint8_t *buf, size_t buf_size);
 
+/* The number of bytes plbc_serialize() writes for this program. Size the
+ * buffer with it: a fixed worst-case buffer costs a lamp memory it may not
+ * have while an effect is running. */
+size_t plbc_serialized_size(const plbc_program_t *prog);
+
 /* Initialise a runtime against a program + LED grid. Allocates pixel_state.
  * Caller must free via plbc_runtime_free. */
 esp_err_t plbc_runtime_init(plbc_runtime_t *rt, const plbc_program_t *prog,
