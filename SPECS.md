@@ -453,8 +453,9 @@ time (unix ms, 0 = none) and the `"on": true` request — and no snapshot
 of the start (a snapshot or tunes still pending from a change made just
 before go out first); the `"on": true` request rides only in kind 3, so an
 off member on older firmware or without the player stays off; kind 3 goes
-out three times over ~230 ms with the same sequence number, so a
-lost copy costs nothing and a member that got one drops the others.
+out, like every packet, up to five times over ~1.1 s with the same
+sequence number, so a lost copy costs nothing and a member that got one
+drops the others.
 Without a `startAt` the origin starts at now + 500 ms when it has the time
 (at once, start time 0, without it). Each member with the player starts its
 **own** timed scene of that name at that time (on arrival without the
@@ -514,10 +515,12 @@ in the swarm (receives and originates), by design.
 **Other caveats.** Multi-hop relay (hop 0 → 1) is implemented and
 hardware-verified 2026-08-02 on a 3-lamp bench: state changes converge on
 all members, the de-dupe table rejects redundant relayed copies, and
-total traffic stays bounded (no loops). Broadcast delivery is best-effort
-— ESP-NOW has no application-layer ack/retry — but because every packet
-is a full state snapshot rather than a delta, a dropped packet self-heals
-on the origin's next change.
+total traffic stays bounded (no loops). ESP-NOW broadcast has no
+ack/retry and a lamp misses a few percent of the frames, so a lamp sends
+every packet it originates two to five times with the same sequence
+number; receivers apply the first and drop the copies. And because every
+snapshot is the full state rather than a delta, a change still missed
+heals on the origin's next one.
 
 See [`docs/protocol.md`](docs/protocol.md#swarm-mode-esp-now-plsw-v1) for
 the byte-precise packet format and the `/api/swarm*` wire contract.

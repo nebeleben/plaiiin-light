@@ -114,6 +114,33 @@ void light_api_get_persistent_mode(char *out, size_t out_len);
 
 #define SW_OFF_HOP          23
 
+// ESP-NOW broadcasts are neither acknowledged nor sent again, and a lamp
+// misses some: 3 to 9 % of them between two lamps in one room, at times 20 %
+// and several in a row. So every packet this lamp originates goes out more
+// than once, as the same bytes with the same seq: a member that got one drops
+// the others at de-dupe, so nothing is applied or relayed twice (lamps on
+// older firmware do the same).
+//  - At once and again SW_COPY_GAP_MS later, before anything newer goes out
+//    (a copy arriving after a newer seq would be dropped too).
+//  - The last packet sent three more times, after SW_LATE_GAP_MS and then
+//    twice and four times that (about 1.1 s in all), to get past a stretch
+//    of loss: frames are lost together over a few hundred ms (four tries
+//    within 0.33 s still all failed for 1 change in 400), not over seconds.
+//    Not once this lamp has sent something newer (s_seq moved on) or has
+//    taken a packet from a peer: then it is no longer the swarm's last word,
+//    and a late copy would put an old state over a newer one on a member
+//    that missed the first two.
+// Worker task only.
+#define SW_COPY_GAP_MS      30
+#define SW_LATE_COPIES      3
+#define SW_LATE_GAP_MS      150
+static uint8_t  s_late_pkt[SW_MAX_PACKET_LEN];
+static size_t   s_late_len;
+static uint32_t s_late_next_seq;
+static int      s_late_left;
+static int64_t  s_late_at_ms;
+static int32_t  s_late_gap_ms;
+
 // RX queue slot — fixed size, no heap. Matches the plan's exact layout.
 typedef struct {
     uint8_t data[SW_MAX_PACKET_LEN];
@@ -185,16 +212,6 @@ static volatile bool    s_timed_pending = false;
 static char             s_timed_name[SW_MAX_NAME_LEN + 1];
 static int64_t          s_timed_start_ms;
 static bool             s_timed_on;
-// Kind 3 goes out three times with the same seq (receivers drop the copies
-// at de-dupe): the copies, worker-task-only. A copy is skipped once any
-// other packet of ours has gone out since (s_seq moved on).
-#define SW_TIMED_COPIES        2
-#define SW_TIMED_COPY_GAP_MS   100
-static uint8_t          s_timed_pkt[SW_EXT_HDR_LEN + 2 + SW_MAX_NAME_LEN + SW_TIMED_BODY_LEN + SW_HMAC_LEN];
-static size_t           s_timed_pkt_len;
-static uint32_t         s_timed_pkt_next_seq;
-static int              s_timed_copies_left;
-static int64_t          s_timed_copy_at_ms;
 // A run ended here by a change (not by itself, not by another timed start):
 // a state snapshot goes out at once and twice more, ~200 ms apart, each a new
 // packet. s_tx_run_end_only: the pending snapshot was asked for by that end
@@ -577,6 +594,38 @@ static void swarm_relay(const swarm_rx_item_t *item, size_t hdr_len)
     s_relayed++;
 }
 
+// A packet of this lamp's own: twice now (blocks for the gap), and noted for
+// the late copies. See SW_COPY_GAP_MS.
+static void swarm_send_own(const uint8_t *buf, size_t len)
+{
+    swarm_radio_send(buf, len);
+    vTaskDelay(pdMS_TO_TICKS(SW_COPY_GAP_MS));
+    swarm_radio_send(buf, len);
+    memcpy(s_late_pkt, buf, len);
+    s_late_len = len;
+    s_late_next_seq = s_seq;
+    s_late_left = SW_LATE_COPIES;
+    s_late_gap_ms = SW_LATE_GAP_MS;
+    s_late_at_ms = esp_timer_get_time() / 1000 + s_late_gap_ms;
+}
+
+// Called by the worker between received packets: sends a late copy when one
+// is due; returns ms until the next (-1: none).
+static int32_t swarm_send_late_copy(void)
+{
+    if (s_late_left <= 0) return -1;
+    if (s_seq != s_late_next_seq || !s_member || !s_enabled) {   // superseded
+        s_late_left = 0;
+        return -1;
+    }
+    int64_t now = esp_timer_get_time() / 1000;
+    if (now < s_late_at_ms) return (int32_t)(s_late_at_ms - now);
+    swarm_radio_send(s_late_pkt, s_late_len);
+    s_late_gap_ms *= 2;
+    s_late_at_ms = now + s_late_gap_ms;
+    return --s_late_left > 0 ? s_late_gap_ms : -1;
+}
+
 // ---- v2 extension packets --------------------------------------------------
 
 // Writes the shared 24-byte header (magic .. hop) with version 2.
@@ -600,7 +649,7 @@ static void swarm_send_ext(uint8_t *buf, size_t off)
     uint8_t tag[SW_HMAC_LEN];
     swarm_hmac(s_key_raw, buf, off, tag);
     memcpy(buf + off, tag, SW_HMAC_LEN);
-    swarm_radio_send(buf, off + SW_HMAC_LEN);
+    swarm_send_own(buf, off + SW_HMAC_LEN);
 }
 
 // `name` "" announces "no scene" (the origin's scene ended).
@@ -631,31 +680,7 @@ static void swarm_broadcast_timed(const char *name, int64_t start_ms, bool on)
     uint64_t t = start_ms > 0 ? (uint64_t)start_ms : 0;
     for (int i = 0; i < 8; i++) buf[off++] = (uint8_t)(t >> (8 * i));
     buf[off++] = on ? 1 : 0;
-    swarm_send_ext(buf, off);
-    // The same bytes (same seq) twice more, see swarm_send_timed_copy().
-    s_timed_pkt_len = off + SW_HMAC_LEN;
-    memcpy(s_timed_pkt, buf, s_timed_pkt_len);
-    s_timed_pkt_next_seq = s_seq;
-    s_timed_copies_left = SW_TIMED_COPIES;
-    s_timed_copy_at_ms = esp_timer_get_time() / 1000 + SW_TIMED_COPY_GAP_MS;
-}
-
-// A lost kind 3 is not healed by any later packet, so it goes out three
-// times; the copies carry the first one's seq, so a member that got it drops
-// them at de-dupe (nothing starts or is relayed twice). Called by the worker
-// between received packets; returns ms until the next copy is due (-1: none).
-static int32_t swarm_send_timed_copy(void)
-{
-    if (s_timed_copies_left <= 0) return -1;
-    if (s_seq != s_timed_pkt_next_seq || !s_member || !s_enabled) {   // superseded
-        s_timed_copies_left = 0;
-        return -1;
-    }
-    int64_t now = esp_timer_get_time() / 1000;
-    if (now < s_timed_copy_at_ms) return (int32_t)(s_timed_copy_at_ms - now);
-    swarm_radio_send(s_timed_pkt, s_timed_pkt_len);
-    s_timed_copy_at_ms = now + SW_TIMED_COPY_GAP_MS;
-    return --s_timed_copies_left > 0 ? SW_TIMED_COPY_GAP_MS : -1;
+    swarm_send_ext(buf, off);   // a lost kind 3 is not healed by any later packet: the copies are what gets it there
 }
 #endif
 
@@ -819,6 +844,7 @@ static void swarm_handle_rx_ext(const swarm_rx_item_t *item)
     swarm_hmac(s_key_raw, d, hdr_len, tag);
     if (!swarm_ct_eq(tag, d + hdr_len, SW_HMAC_LEN)) { s_drop_auth++; return; }
     if (!swarm_dedupe_accept(origin, seq)) { s_drop_replay++; return; }
+    s_late_left = 0;   // a peer has spoken since: no late copy of ours
 
     char name[SW_MAX_NAME_LEN + 1];
     memcpy(name, d + name_at, nlen);
@@ -875,6 +901,7 @@ static void swarm_handle_rx(const swarm_rx_item_t *item)
         s_drop_replay++;
         return;
     }
+    s_late_left = 0;   // a peer has spoken since: no late copy of ours
 
     swarm_apply(&pkt);
     s_applied++;
@@ -928,7 +955,7 @@ static void swarm_broadcast_snapshot(void)
     uint32_t seq = swarm_next_seq();
     uint8_t buf[SW_MAX_PACKET_LEN];
     size_t len = swarm_pack(buf, seq, 0, on, r, g, b, brightness, mode_bit, name);
-    swarm_radio_send(buf, len);
+    swarm_send_own(buf, len);
 }
 
 // =============================================================================
@@ -1042,8 +1069,6 @@ static void swarm_worker_task(void *arg)
             taskEXIT_CRITICAL(&s_ext_lock);
             swarm_broadcast_timed(name, start_ms, on);
         }
-        int32_t copy_in = swarm_send_timed_copy();
-        if (copy_in >= 0 && copy_in < wait_ms) wait_ms = copy_in > 0 ? copy_in : 1;
 #else
         (void)scene_sent;
 #endif
@@ -1088,6 +1113,10 @@ static void swarm_worker_task(void *arg)
             taskEXIT_CRITICAL(&s_ext_lock);
             swarm_broadcast_params(name);
         }
+
+        // After everything new: a late copy goes out only if nothing newer did.
+        int32_t copy_in = swarm_send_late_copy();
+        if (copy_in >= 0 && copy_in < wait_ms) wait_ms = copy_in > 0 ? copy_in : 1;
 
         if (--recapture_countdown <= 0) {
             recapture_countdown = 300;

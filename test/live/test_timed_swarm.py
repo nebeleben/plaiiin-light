@@ -154,8 +154,9 @@ def _rx(lamp):
 
 
 def _heard(lamp, rx0, sent):
-    """For a failure message: how many of the frames sent the radio got."""
-    return f"{lamp.base} received {_rx(lamp) - rx0} frame(s) of {sent} sent (ESP-NOW has no retry)"
+    """For a failure message: how many frames the radio got."""
+    return (f"{lamp.base} received {_rx(lamp) - rx0} frame(s); {sent} packet(s) were sent, "
+            "each two to five times (ESP-NOW has no retry)")
 
 
 def _brief(states):
@@ -321,6 +322,32 @@ def test_plain_scene_still_mirrors(swarm, scenes, effects):
     assert s2["scene"] == "sw-plain" and s2["current"] == b, (_brief([s2]), _heard(lamp2, rx0, 2))
     assert s2["color"] == [0, 200, 0] and s2["brightness"] == 70, s2
     assert s2["timeline"] is None, s2
+
+
+def test_a_change_goes_out_more_than_once(swarm, scenes):
+    """ESP-NOW broadcasts are not acknowledged and a lamp misses some (3 to
+    9 % between the two test lamps; when each change went out once, about one
+    change in fifteen was not followed). Every packet a lamp originates goes
+    out twice at once and, as long as nothing newer has happened, three more
+    times within about 1.1 s, all with the same seq: the member applies the
+    first it gets and drops the rest as copies."""
+    lamp, lamp2 = swarm
+    n = 20
+    time.sleep(QUIET)
+    before = lamp2.get("/api/swarm/stats").json()
+    missed = []
+    for i in range(n):
+        v = 40 + i
+        assert lamp.post("/api/brightness", json={"brightness": v}).status_code == 200
+        time.sleep(1.4)   # the snapshot after ~0.1 s, its last copy ~1.1 s later
+        if _state(lamp2)["brightness"] != v:
+            missed.append(v)
+    after = lamp2.get("/api/swarm/stats").json()
+    copies = after["dropReplay"] - before["dropReplay"]
+    applied = after["applied"] - before["applied"]
+    heard = f"{lamp2.base}: {applied} of {n} changes applied, {copies} of {4 * n} copies dropped"
+    assert copies >= 2 * n, heard
+    assert not missed, (missed, heard)
 
 
 def test_power_and_look_together_end_the_member_run(swarm, scenes, effects):

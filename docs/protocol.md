@@ -582,10 +582,17 @@ truncated HMAC.
   stored at join time. This path ships **unverified on hardware** — both
   bench lamps used for verification stayed associated to the same home
   AP.
-- **Best-effort delivery:** ESP-NOW broadcast has no ack/retry; a dropped
-  packet is not resent, but because packets carry full snapshots, the
-  next change (or the next coalesced broadcast) self-heals any missed
-  state.
+- **Delivery:** ESP-NOW broadcast has no ack/retry, and a lamp misses some
+  frames (3 to 9 % measured between two lamps in one room, at times more and
+  several in a row). A lamp therefore sends every packet it originates more
+  than once, as the same bytes with the same `seq`: at once and again 30 ms
+  later, before any newer packet; and the last packet it sent three more
+  times, 150, 300 and 600 ms apart (about 1.1 s in all; frames are lost
+  together over a few hundred ms), unless it has sent something newer or
+  taken a packet from a peer in the meantime (a late copy must not put an
+  old state over a newer one). A receiver applies and relays the first copy it gets and drops the
+  others at de-dupe, as older firmware does too. A relay is sent once. A
+  change still missed heals with the origin's next snapshot.
 - **Multi-hop caveat:** relay-once flooding is implemented and shipped,
   but hardware verification so far covers only a 2-lamp bench (single
   hop, no relay traversal actually exercised).
@@ -629,11 +636,12 @@ and HMAC rules.
   start. A snapshot or tunes still waiting to go out from a change made just
   before the start (a brightness set, then the scene within 100 ms) are sent
   first, so they cannot end the members' new runs. Kind 3
-  goes out three times with the **same** `seq`: ~30 ms after kind 1, then
-  ~100 ms and ~200 ms later (a lost kind 3 is not healed by any later
+  goes out, like every packet (see *Delivery* above), up to five times with
+  the **same** `seq`: ~30 ms after kind 1's second copy, again 30 ms later,
+  then 150, 300 and 600 ms apart (a lost kind 3 is not healed by any later
   packet); a member that got one drops the others at the replay check, so
-  nothing starts or is relayed twice. The copies stop once the origin sends
-  any other packet. If the
+  nothing starts or is relayed twice. The three late copies stop once the
+  origin sends any other packet or takes one from a peer. If the
   activation had no `startAt` and the lamp has the time, it starts the run
   itself at now + 500 ms and sends that time, so the members can meet it;
   a lamp without the time starts at once and sends `0`. Flag bit 0 is the
