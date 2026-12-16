@@ -729,11 +729,11 @@ static esp_err_t scene_put_handler(httpd_req_t *req)
 {
     if (pairing_http_check(req, PL_ROLE_CREATOR) != ESP_OK) return ESP_FAIL;
     char name[SCENE_MAX_NAME + 1], action[16];
-    if (!split_uri(req->uri, name, sizeof(name), action, sizeof(action)) || action[0])
-        return send_err_json(req, 400, "bad scene name (1-32 of A-Z a-z 0-9 _ -)");
-    // A body a little over the cap is read and thrown away first, so the client
-    // gets the answer instead of a reset connection.
-    if (req->content_len > SCENE_MAX_BYTES && req->content_len <= 4 * SCENE_MAX_BYTES) {
+    bool bad_name = !split_uri(req->uri, name, sizeof(name), action, sizeof(action)) || action[0];
+    // A body that will not be used (bad name, or a little over the cap) is
+    // read and thrown away first, so the client gets the answer instead of a
+    // reset connection.
+    if ((bad_name || req->content_len > SCENE_MAX_BYTES) && req->content_len <= 4 * SCENE_MAX_BYTES) {
         char sink[256];
         size_t left = req->content_len;
         while (left > 0) {
@@ -742,6 +742,7 @@ static esp_err_t scene_put_handler(httpd_req_t *req)
             left -= (size_t)r;
         }
     }
+    if (bad_name) return send_err_json(req, 400, "bad scene name (1-32 of A-Z a-z 0-9 _ -)");
     char *body = recv_body(req, SCENE_MAX_BYTES);
     if (!body) return send_err_json(req, 400, "body missing or too large");
     cJSON *doc = cJSON_Parse(body);

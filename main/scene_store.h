@@ -1,8 +1,10 @@
 #pragma once
 // Scene storage — one small JSON document per named scene on the "storage"
 // SPIFFS partition (next to the user's scripts and images), as
-// /storage/scene.<name>.json. The document is the scene (see scene_api.c);
-// this layer only stores bytes and enforces names/limits.
+// /storage/scene.<name>.json, or under a packed file name when the scene
+// name has more than 19 characters (scene_file_name.h). The document is the
+// scene (see scene_api.c); this layer only stores bytes and enforces
+// names/limits.
 #include "esp_err.h"
 #include <stdbool.h>
 #include <stddef.h>

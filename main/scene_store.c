@@ -1,6 +1,8 @@
 #include "scene_store.h"
 #include "esp_log.h"
 #include "js_storage.h"
+#include "scene_file_name.h"
+#include "sdkconfig.h"
 #include "scene_run.h"   // write counter for GET /api/debug/writes
 #include <dirent.h>
 #include <stdio.h>
@@ -9,8 +11,11 @@
 
 static const char *TAG = "scene_store";
 static const char *BASE_PATH = "/storage";   // same mount js_storage uses
-static const char *PREFIX = "scene.";
-static const char *SUFFIX = ".json";
+
+// scene_file_name.h fits every scene name into the 30 characters a file name
+// has here; both sides of that have to hold.
+_Static_assert(SCENE_FILE_NAME_MAX == SCENE_MAX_NAME, "scene_file_name.h out of step with SCENE_MAX_NAME");
+_Static_assert(CONFIG_SPIFFS_OBJ_NAME_LEN >= 32, "scene file names need 30 characters after the '/'");
 
 bool scene_store_name_valid(const char *name)
 {
@@ -25,9 +30,12 @@ bool scene_store_name_valid(const char *name)
     return true;
 }
 
+// The path of a scene's file. The name must be valid (scene_store_name_valid).
 static void full_path(const char *name, char *out, size_t cap)
 {
-    snprintf(out, cap, "%s/%s%s%s", BASE_PATH, PREFIX, name, SUFFIX);
+    char file[SCENE_FILE_CAP] = {0};
+    scene_file_from_name(name, file);
+    snprintf(out, cap, "%s/%s", BASE_PATH, file);
 }
 
 bool scene_store_exists(const char *name)
@@ -97,18 +105,10 @@ int scene_store_list(void (*cb)(const char *name, void *arg), void *arg)
     DIR *d = opendir(BASE_PATH);
     if (!d) return 0;
     int count = 0;
-    size_t plen = strlen(PREFIX), slen = strlen(SUFFIX);
     struct dirent *e;
     while ((e = readdir(d)) != NULL) {
-        size_t len = strlen(e->d_name);
-        if (len <= plen + slen) continue;
-        if (strncmp(e->d_name, PREFIX, plen) != 0) continue;
-        if (strcmp(e->d_name + len - slen, SUFFIX) != 0) continue;
         char name[SCENE_MAX_NAME + 1];
-        size_t nlen = len - plen - slen;
-        if (nlen > SCENE_MAX_NAME) continue;
-        memcpy(name, e->d_name + plen, nlen);
-        name[nlen] = 0;
+        if (!scene_name_from_file(e->d_name, name)) continue;
         count++;
         if (cb) cb(name, arg);
     }

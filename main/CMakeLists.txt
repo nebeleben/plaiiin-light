@@ -115,6 +115,7 @@ idf_component_register(
         "plug_reset.c"
         "boot_guard.c"
         "scene_store.c"
+        "scene_file_name.c"
         "scene_api.c"
         "scene_run.c"
         "scene_run_boot.c"

@@ -1,5 +1,5 @@
 """What a write of a scene, the drawn frame, an image or an image label leaves
-on the lamp, also when it fails.
+on the lamp, also when it fails, and which scene names the lamp stores.
 
 Each of them is one file on the lamp. A write must leave either the whole new
 file or exactly what was there before.
@@ -147,6 +147,55 @@ def test_a_scene_update_replaces_the_whole_scene(lamp, clean):
     requests.delete(f"{lamp.base}/api/scenes/{KEEP}", headers=_auth(lamp), timeout=T)
     assert _scene_held(lamp)[0] == 404
     assert _storage(lamp)["used"] == used, "the space of the scene came back"
+
+
+@pytest.mark.parametrize("length", [1, 19, 20, 21, 26, 31, 32])
+def test_a_scene_name_may_be_32_characters(lamp, clean, length):
+    """A file name on the lamp has room for a 19-character scene name; longer
+    names are stored under a packed file name. Both sides of that step, and
+    the longest name."""
+    name = ("zz-test-" + "Az09_-bcdefghijklmnopqrstuvwxyz")[:length] if length >= 8 else "z" * length
+    doc = _scene(length, False)
+    try:
+        r = _put_scene(lamp, name, doc)
+        assert r.status_code == 200, r.text
+        assert _is(_scene_held(lamp, name), doc)
+        listed = [s for s in _get(lamp, "/api/scenes").json()["scenes"] if s["name"] == name]
+        assert len(listed) == 1 and listed[0]["scene"] == doc
+        # an update goes to the same scene, not to a second one
+        doc = _scene(length + 1, True)
+        assert _put_scene(lamp, name, doc).status_code == 200
+        assert _is(_scene_held(lamp, name), doc)
+        names = [s["name"] for s in _get(lamp, "/api/scenes").json()["scenes"]]
+        assert names.count(name) == 1
+    finally:
+        r = requests.delete(f"{lamp.base}/api/scenes/{name}", headers=_auth(lamp), timeout=T)
+    assert r.status_code == 200, r.text
+    assert _scene_held(lamp, name)[0] == 404
+    assert name not in [s["name"] for s in _get(lamp, "/api/scenes").json()["scenes"]]
+
+
+def test_long_scene_names_that_differ_at_the_end_are_two_scenes(lamp, clean):
+    a, b = "zz-test-" + "n" * 23 + "a", "zz-test-" + "n" * 23 + "b"
+    shorter = a[:-1]
+    docs = {a: _scene(1, False), b: _scene(2, False), shorter: _scene(3, False)}
+    try:
+        for name, doc in docs.items():
+            assert _put_scene(lamp, name, doc).status_code == 200, name
+        for name, doc in docs.items():
+            assert _is(_scene_held(lamp, name), doc), name
+        assert requests.delete(f"{lamp.base}/api/scenes/{a}", headers=_auth(lamp), timeout=T).status_code == 200
+        assert _scene_held(lamp, a)[0] == 404
+        assert _is(_scene_held(lamp, b), docs[b]) and _is(_scene_held(lamp, shorter), docs[shorter])
+    finally:
+        for name in docs:
+            requests.delete(f"{lamp.base}/api/scenes/{name}", headers=_auth(lamp), timeout=T)
+
+
+def test_a_scene_name_of_33_characters_is_refused(lamp, clean):
+    r = _put_scene(lamp, "z" * 33, _scene(0, False))
+    assert r.status_code == 400
+    assert r.json() == {"error": "bad scene name (1-32 of A-Z a-z 0-9 _ -)", "code": 400}
 
 
 def test_a_frame_an_image_and_its_label_are_stored_whole(lamp, clean):
