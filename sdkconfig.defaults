@@ -64,8 +64,13 @@ CONFIG_PLAIIIN_BTN_PREV_PIN=-1
 # default of 10, a write that needed more than the few pages still erased
 # failed at that point although over 150 KB were free: a 20 KB effect upload
 # about one time in five, a 4 KB scene now and then. 64 is every block of the
-# storage partition (0x40000), so a write now fails only when the space is
-# really not there. The price is time in that one case: about 50 ms a block.
+# storage partition (0x40000): one pass through all of it. That is as much as
+# the clean-up can do, but not everything: a pass can't recover every deleted
+# page (see usable_bytes() in main/js_storage.c), so a write can still be
+# refused while deleted data takes up space. /api/storage reports as free only
+# what a pass can hand out. The price of 64 is time when the storage is full:
+# a refused write takes the whole pass first, 3 to 7 s on an ESP32-C5 and 6 to
+# 13 s on an ESP32, and the lamp doesn't answer HTTP during it.
 CONFIG_SPIFFS_GC_MAX_RUNS=64
 
 # Pixel grouping & orientation defaults. Profiles override these per device,

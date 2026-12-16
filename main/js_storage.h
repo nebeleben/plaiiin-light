@@ -57,5 +57,9 @@ bool js_storage_bc_current(const char *name);
  *  Returns the number of names actually written, capped at `max_names`. */
 int js_storage_collect_sorted(char (*out)[64], int max_names);
 
-/** Returns SPIFFS usage. file_count counts only *.js entries in the root. */
-esp_err_t js_storage_info(size_t *total, size_t *used, size_t *file_count);
+/** Returns the storage's usage in bytes. used: what the stored files take.
+ *  free_out: what a write can really get. That is less than total minus
+ *  used, because the file system can't hand out all the space of deleted
+ *  data again (see usable_bytes() in js_storage.c). file_count counts only
+ *  *.js entries in the root. */
+esp_err_t js_storage_info(size_t *total, size_t *used, size_t *free_out, size_t *file_count);

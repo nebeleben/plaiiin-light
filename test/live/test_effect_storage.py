@@ -52,8 +52,16 @@ def _names(lamp):
     return [s["name"] if isinstance(s, dict) else s for s in scripts]
 
 
+def _storage(lamp):
+    return requests.get(f"{lamp.base}/api/storage", headers=_auth(lamp), timeout=T).json()
+
+
 def _free(lamp):
-    return requests.get(f"{lamp.base}/api/storage", headers=_auth(lamp), timeout=T).json()["free"]
+    return _storage(lamp)["free"]
+
+
+def _used(lamp):
+    return _storage(lamp)["used"]
 
 
 def _delete(lamp, name):
@@ -73,7 +81,7 @@ def clean(lamp):
 
 
 def test_an_update_replaces_the_whole_effect(lamp, clean):
-    free = _free(lamp)
+    used = _used(lamp)
     first, second = _source(6000, "a"), _source(9000, "b")
     assert _put(lamp, KEEP, first).status_code == 200
     status, source, code1, loads = _stored(lamp, KEEP)
@@ -87,7 +95,7 @@ def test_an_update_replaces_the_whole_effect(lamp, clean):
     assert not [n for n in _names(lamp) if "tmp" in n or "~" in n]
     _delete(lamp, KEEP)
     assert _stored(lamp, KEEP)[0] == 404
-    assert _free(lamp) == free, "the space of the effect came back"
+    assert _used(lamp) == used, "the space of the effect came back"
 
 
 def test_a_tune_change_is_stored_with_the_effect(lamp, clean):
@@ -111,7 +119,7 @@ def test_a_failed_upload_changes_nothing(lamp, clean):
     one."""
     if os.environ.get("FILL_STORAGE") != "1":
         pytest.skip("set FILL_STORAGE=1 to run (fills the lamp's storage, takes minutes)")
-    free_at_start = _free(lamp)
+    used_at_start = _used(lamp)
     wrong = []
     failed = {"new": 0, "update": 0}
     count = [0]
@@ -171,4 +179,4 @@ def test_a_failed_upload_changes_nothing(lamp, clean):
     for name in _names(lamp):
         if name.startswith("zz-test-"):
             _delete(lamp, name)
-    assert _free(lamp) == free_at_start, "all the space came back"
+    assert _used(lamp) == used_at_start, "all the space came back"

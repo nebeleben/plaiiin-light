@@ -273,7 +273,8 @@ fetch('/api/storage').then(function(r){return r.json()}).then(function(d){
   var pct = d.total>0 ? Math.round(d.used*100/d.total) : 0;
   document.getElementById('storageInfo').textContent =
     'Storage: '+fmtBytes(d.used)+' / '+fmtBytes(d.total)+' used ('+pct+'%) · '+
-    fmtBytes(d.free)+' free · '+d.files+' file'+(d.files===1?'':'s');
+    fmtBytes(d.free)+' free'+(d.unusable?' ('+fmtBytes(d.unusable)+' not usable)':'')+
+    ' · '+d.files+' file'+(d.files===1?'':'s');
 }).catch(function(){
   document.getElementById('storageInfo').textContent='Storage: unavailable';
 });

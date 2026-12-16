@@ -122,23 +122,28 @@ static esp_err_t api_info_handler(httpd_req_t *req)
     return ESP_OK;
 }
 
-// GET /api/storage -> {"total":N,"used":N,"free":N,"files":N}
+// GET /api/storage -> {"total":N,"used":N,"free":N,"unusable":N,"files":N}
+//   used + free + unusable = total
 static esp_err_t storage_info_handler(httpd_req_t *req)
 {
     if (pairing_http_check(req, PL_ROLE_USER) != ESP_OK) return ESP_FAIL;
-    size_t total = 0, used = 0, files = 0;
-    esp_err_t err = js_storage_info(&total, &used, &files);
+    size_t total = 0, used = 0, free_b = 0, files = 0;
+    esp_err_t err = js_storage_info(&total, &used, &free_b, &files);
     if (err != ESP_OK) {
         // SPIFFS not mounted (older flash without storage partition).
         httpd_resp_set_type(req, "application/json");
-        httpd_resp_sendstr(req, "{\"total\":0,\"used\":0,\"free\":0,\"files\":0}");
+        httpd_resp_sendstr(req, "{\"total\":0,\"used\":0,\"free\":0,\"unusable\":0,\"files\":0}");
         return ESP_OK;
     }
-    size_t free_b = (used > total) ? 0 : (total - used);
-    char json[128];
+    /* free is what a write can really get. unusable is the rest of the space
+     * no file takes: deleted data the file system can't hand out again as
+     * things stand. It changes as files come and go. */
+    size_t on_paper = (used > total) ? 0 : (total - used);
+    size_t unusable = (free_b > on_paper) ? 0 : (on_paper - free_b);
+    char json[160];
     snprintf(json, sizeof(json),
-        "{\"total\":%u,\"used\":%u,\"free\":%u,\"files\":%u}",
-        (unsigned)total, (unsigned)used, (unsigned)free_b, (unsigned)files);
+        "{\"total\":%u,\"used\":%u,\"free\":%u,\"unusable\":%u,\"files\":%u}",
+        (unsigned)total, (unsigned)used, (unsigned)free_b, (unsigned)unusable, (unsigned)files);
     httpd_resp_set_type(req, "application/json");
     httpd_resp_sendstr(req, json);
     return ESP_OK;
