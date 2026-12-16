@@ -56,6 +56,18 @@ CONFIG_PLAIIIN_BTN_PREV_PIN=-1
 # ntp_on=1 to NVS (the firmware reads no Kconfig value for this at run time).
 # A full factory reset clears it.
 
+# File system clean-up. To make room, one write may clean up to this many
+# 4 KB blocks before it gives up with "no space". SPIFFS cleans the block that
+# was erased longest ago first, whether or not it holds deleted data, so once
+# per pass through the partition it reaches the blocks with the built-in
+# effects (about 20 of the 64), moves each one and gains nothing. With IDF's
+# default of 10, a write that needed more than the few pages still erased
+# failed at that point although over 150 KB were free: a 20 KB effect upload
+# about one time in five, a 4 KB scene now and then. 64 is every block of the
+# storage partition (0x40000), so a write now fails only when the space is
+# really not there. The price is time in that one case: about 50 ms a block.
+CONFIG_SPIFFS_GC_MAX_RUNS=64
+
 # Pixel grouping & orientation defaults. Profiles override these per device,
 # but a fresh device with no profile boots into 1:1 mapping at rotation 0.
 CONFIG_PLAIIIN_PX_GROUP_W=1
