@@ -15,6 +15,7 @@ bool      scene_store_name_valid(const char *name);
 bool      scene_store_exists(const char *name);
 // Overwrites. ESP_ERR_INVALID_ARG bad name/size, ESP_ERR_NO_MEM at the cap
 // (only for a NEW name — overwriting an existing scene is always allowed).
+// ESP_FAIL: no space; the stored scene is then unchanged, a new name unused.
 esp_err_t scene_store_write(const char *name, const char *json, size_t len);
 // *out is malloc'd and NUL-terminated; caller frees. ESP_ERR_NOT_FOUND if absent.
 esp_err_t scene_store_read(const char *name, char **out, size_t *len_out);

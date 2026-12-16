@@ -30,6 +30,16 @@ esp_err_t js_storage_write_effect(const char *name, const char *source, size_t l
 
 esp_err_t js_storage_remove(const char *name);
 
+/** Stores a file of the storage that is not an effect (a scene, the drawn
+ *  frame, an image, an image label) under its full path, e.g.
+ *  "/storage/frame.bin": head, then body (body may be NULL). Overwrites if it
+ *  exists. The bytes go to a working file first, which then takes the place
+ *  of the stored one, so if the write fails the stored file is unchanged and
+ *  a new path stays unused. Never write such a file with fopen("wb"): that
+ *  empties the stored file before the write can fail. */
+esp_err_t js_storage_put_file(const char *path, const void *head, size_t head_len,
+                              const void *body, size_t body_len);
+
 /** True if a script with this exact name (no .js suffix) exists on disk. */
 bool js_storage_exists(const char *name);
 

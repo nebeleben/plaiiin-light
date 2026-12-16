@@ -34,11 +34,13 @@ typedef struct {
  *  Writes the new name ("img-007") into out_name. `label` may be NULL or ""
  *  (no label). ESP_ERR_NOT_FOUND when no frame is stored (or it mismatches
  *  the current geometry — same rule as frame_store_load), ESP_ERR_NO_MEM when
- *  all slots are taken, ESP_ERR_INVALID_ARG for a bad label. */
+ *  all slots are taken, ESP_ERR_INVALID_ARG for a bad label. ESP_FAIL: no
+ *  space; no image is stored then. */
 esp_err_t image_store_save_current(const char *label, char *out_name, size_t out_cap);
 
 /** Set (or with NULL / "" clear) one image's label. ESP_ERR_NOT_FOUND for a
- *  missing image, ESP_ERR_INVALID_ARG for a malformed name or label. */
+ *  missing image, ESP_ERR_INVALID_ARG for a malformed name or label.
+ *  ESP_FAIL: no space; the stored label is then unchanged. */
 esp_err_t image_store_set_label(const char *name, const char *label);
 
 /** Fill `out` with up to `max` entries, sorted by name (slot order).

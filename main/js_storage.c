@@ -65,42 +65,52 @@ static void full_path_bc(const char *name, char *out, size_t max_len)
  * temporary file first. Only when all of them are stored does it take the
  * place of the stored file. A write that fails changes nothing.
  *
- * Two fixed temporary names, one for the source and one for the compiled
- * code, with s_write_lock so that one write uses them at a time (uploads come
- * from the HTTP task and the BLE task, compiled code is also rewritten when a
- * tune changes). Fixed names, because a SPIFFS name is at most 31 characters
- * and "<name>.js" may already use them all. Neither ends in .js, so the
- * effect list doesn't see them. js_storage_init() removes one that a power
- * cut left behind.
+ * Fixed temporary names, one for the source, one for the compiled code and
+ * one for the other files of the storage (scenes, the drawn frame, images and
+ * their labels, through js_storage_put_file()), with s_write_lock so that one
+ * write uses them at a time (uploads come from the HTTP task and the BLE
+ * task, compiled code is also rewritten when a tune changes, a timed scene
+ * stores a frame from its own task). Fixed names, because a SPIFFS name is at
+ * most 31 characters and "<name>.js" may already use them all. None ends in
+ * .js or starts like a scene or an image, so no list sees them.
+ * js_storage_init() removes one that a power cut left behind.
  *
  * The price: while an effect is updated, the old and the new version are both
  * on the storage, so an update needs free space for the whole new version. */
 static const char *TMP_JS = "/storage/~js.tmp";
 static const char *TMP_BC = "/storage/~bc.tmp";
+static const char *TMP_FILE = "/storage/~f.tmp";   /* scenes, images: js_storage_put_file() */
 static SemaphoreHandle_t s_write_lock;
 
 static void write_lock(void)   { if (s_write_lock) xSemaphoreTake(s_write_lock, portMAX_DELAY); }
 static void write_unlock(void) { if (s_write_lock) xSemaphoreGive(s_write_lock); }
 
-/* All of buf into the temporary file, or no temporary file. open/write/close
- * and not fopen/fwrite/fclose: stdio keeps the last part of a file back and
- * writes it in fclose, whose result nobody looked at. That is how a
- * 40000-byte upload ended as a 39936-byte file that counted as stored. */
-static bool write_tmp(const char *tmp, const void *buf, size_t len)
+/* Both parts into the temporary file, one after the other, or no temporary
+ * file. b may be NULL. open/write/close and not fopen/fwrite/fclose: stdio
+ * keeps the last part of a file back and writes it in fclose, whose result
+ * nobody looked at. That is how a 40000-byte upload ended as a 39936-byte
+ * file that counted as stored. */
+static bool write_tmp_parts(const char *tmp, const void *a, size_t alen, const void *b, size_t blen)
 {
     int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0666);
     if (fd < 0) {
         ESP_LOGE(TAG, "Can't open %s: %s", tmp, strerror(errno));
         return false;
     }
-    ssize_t wrote = write(fd, buf, len);
+    bool wrote = write(fd, a, alen) == (ssize_t)alen
+              && (!b || blen == 0 || write(fd, b, blen) == (ssize_t)blen);
     int werr = errno;
     int closed = close(fd);
-    if (wrote == (ssize_t)len && closed == 0) return true;
-    ESP_LOGE(TAG, "Can't write %u bytes to %s: %s", (unsigned)len, tmp,
-             strerror(wrote == (ssize_t)len ? errno : werr));
+    if (wrote && closed == 0) return true;
+    ESP_LOGE(TAG, "Can't write %u bytes to %s: %s", (unsigned)(alen + blen), tmp,
+             strerror(wrote ? errno : werr));
     unlink(tmp);
     return false;
+}
+
+static bool write_tmp(const char *tmp, const void *buf, size_t len)
+{
+    return write_tmp_parts(tmp, buf, len, NULL, 0);
 }
 
 /* The finished temporary file takes the place of the stored one. SPIFFS can't
@@ -116,6 +126,17 @@ static bool put_in_place(const char *tmp, const char *path)
     ESP_LOGE(TAG, "Can't put %s in place: %s", path, strerror(errno));
     unlink(tmp);
     return false;
+}
+
+esp_err_t js_storage_put_file(const char *path, const void *head, size_t head_len,
+                              const void *body, size_t body_len)
+{
+    if (!path || !head || head_len == 0) return ESP_ERR_INVALID_ARG;
+    write_lock();
+    bool ok = write_tmp_parts(TMP_FILE, head, head_len, body, body_len)
+           && put_in_place(TMP_FILE, path);
+    write_unlock();
+    return ok ? ESP_OK : ESP_FAIL;
 }
 
 esp_err_t js_storage_write_bc(const char *name, const void *buf, size_t len)
@@ -177,6 +198,7 @@ esp_err_t js_storage_init(void)
     /* A write that a power cut interrupted leaves its temporary file. */
     unlink(TMP_JS);
     unlink(TMP_BC);
+    unlink(TMP_FILE);
     size_t total = 0, used = 0;
     esp_spiffs_info(FS_LABEL, &total, &used);
     ESP_LOGI(TAG, "SPIFFS mounted at %s (%u / %u bytes used)", BASE_PATH, used, total);

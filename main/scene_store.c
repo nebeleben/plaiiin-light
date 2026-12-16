@@ -1,5 +1,6 @@
 #include "scene_store.h"
 #include "esp_log.h"
+#include "js_storage.h"
 #include "scene_run.h"   // write counter for GET /api/debug/writes
 #include <dirent.h>
 #include <stdio.h>
@@ -54,11 +55,8 @@ esp_err_t scene_store_write(const char *name, const char *json, size_t len)
     char path[96];
     full_path(name, path, sizeof(path));
     SCENE_RUN_COUNT_FILE_WRITE();
-    FILE *f = fopen(path, "wb");
-    if (!f) return ESP_FAIL;
-    size_t w = fwrite(json, 1, len, f);
-    fclose(f);
-    if (w != len) { remove(path); return ESP_FAIL; }
+    // Whole or not at all: a write that fails leaves the stored scene as it was.
+    if (js_storage_put_file(path, json, len, NULL, 0) != ESP_OK) return ESP_FAIL;
     ESP_LOGI(TAG, "saved scene '%s' (%u B)", name, (unsigned)len);
     return ESP_OK;
 }

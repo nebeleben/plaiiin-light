@@ -2,6 +2,7 @@
 #include "led_control.h"
 
 #include "esp_log.h"
+#include "js_storage.h"
 #include "scene_run.h"   // write counter for GET /api/debug/writes
 #include <stdio.h>
 #include <stdlib.h>
@@ -17,15 +18,11 @@ esp_err_t frame_store_save(int w, int h, const uint8_t *rgb, size_t len)
         return ESP_ERR_INVALID_ARG;
     }
     SCENE_RUN_COUNT_FILE_WRITE();
-    FILE *f = fopen(FRAME_PATH, "wb");
-    if (!f) return ESP_FAIL;
     uint8_t hdr[8] = {MAGIC[0], MAGIC[1], MAGIC[2], MAGIC[3],
                       (uint8_t)(w & 0xFF), (uint8_t)((w >> 8) & 0xFF),
                       (uint8_t)(h & 0xFF), (uint8_t)((h >> 8) & 0xFF)};
-    bool ok = fwrite(hdr, 1, sizeof(hdr), f) == sizeof(hdr)
-           && fwrite(rgb, 1, len, f) == len;
-    fclose(f);
-    if (!ok) { remove(FRAME_PATH); return ESP_FAIL; }
+    // Whole or not at all: a write that fails leaves the stored frame as it was.
+    if (js_storage_put_file(FRAME_PATH, hdr, sizeof(hdr), rgb, len) != ESP_OK) return ESP_FAIL;
     ESP_LOGI(TAG, "Saved %dx%d frame (%u B)", w, h, (unsigned)len);
     return ESP_OK;
 }

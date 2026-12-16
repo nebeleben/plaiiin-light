@@ -2,6 +2,7 @@
 #include "led_control.h"
 
 #include "esp_log.h"
+#include "js_storage.h"
 #include "scene_run.h"   // write counter for GET /api/debug/writes
 #include <stdbool.h>
 #include <stdio.h>
@@ -53,13 +54,8 @@ static esp_err_t write_label(int slot, const char *label)
     label_path(slot, path, sizeof(path));
     if (!label || !*label) { remove(path); return ESP_OK; }
     SCENE_RUN_COUNT_FILE_WRITE();
-    FILE *f = fopen(path, "wb");
-    if (!f) return ESP_FAIL;
-    size_t len = strlen(label);
-    bool ok = fwrite(label, 1, len, f) == len;
-    fclose(f);
-    if (!ok) { remove(path); return ESP_FAIL; }
-    return ESP_OK;
+    // Whole or not at all: a write that fails leaves the stored label as it was.
+    return js_storage_put_file(path, label, strlen(label), NULL, 0) == ESP_OK ? ESP_OK : ESP_FAIL;
 }
 
 static void read_label(int slot, char *out, size_t cap)
@@ -120,21 +116,21 @@ esp_err_t image_store_save_current(const char *label, char *out_name, size_t out
     }
     if (slot < 0) { fclose(src); return ESP_ERR_NO_MEM; }
 
+    /* The pixels into memory (at most 1024 of them), so the image can be
+     * stored whole or not at all. */
+    size_t len = (size_t)(fw * fh * 3);
+    uint8_t *rgb = malloc(len);
+    if (!rgb) { fclose(src); return ESP_FAIL; }
+    bool ok = fread(rgb, 1, len, src) == len;
+    fclose(src);
+    if (!ok) { free(rgb); return ESP_ERR_NOT_FOUND; }
+
     char path[32];
     slot_path(slot, path, sizeof(path));
     SCENE_RUN_COUNT_FILE_WRITE();
-    FILE *dst = fopen(path, "wb");
-    if (!dst) { fclose(src); return ESP_FAIL; }
-    bool ok = fwrite(hdr, 1, sizeof(hdr), dst) == sizeof(hdr);
-    uint8_t buf[256];
-    while (ok) {
-        size_t n = fread(buf, 1, sizeof(buf), src);
-        if (n == 0) break;
-        ok = fwrite(buf, 1, n, dst) == n;
-    }
-    fclose(src);
-    fclose(dst);
-    if (!ok) { remove(path); return ESP_FAIL; }
+    esp_err_t err = js_storage_put_file(path, hdr, sizeof(hdr), rgb, len);
+    free(rgb);
+    if (err != ESP_OK) return ESP_FAIL;
     /* Also clears a stale label left by an image deleted on older firmware. */
     if (write_label(slot, label) != ESP_OK) { remove(path); return ESP_FAIL; }
 

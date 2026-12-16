@@ -14,6 +14,8 @@
  * geometry matches the current logical grid — a mismatch (grid config
  * changed since the frame was drawn) reads as "no frame" so the panel
  * never paints garbage.
+ *
+ * ESP_FAIL from the save: no space; the stored frame is then unchanged.
  */
 esp_err_t frame_store_save(int w, int h, const uint8_t *rgb, size_t len);
 /** Load the frame for the CURRENT geometry. *out is malloc'd (caller
