@@ -437,9 +437,16 @@ static esp_err_t receive_body(httpd_req_t *req, char **out, size_t *len_out)
     return ESP_OK;
 }
 
+/* What a write answers for a name no effect can be stored under. */
+static const char *BAD_NAME = "bad effect name (1-32 of A-Z a-z 0-9 _ - .)";
+
 int js_api_write_script(const char *name, const char *body, size_t len,
                         char *err_buf, size_t err_len)
 {
+    if (!js_storage_name_ok(name)) {
+        if (err_buf && err_len) snprintf(err_buf, err_len, "%s", BAD_NAME);
+        return 0;
+    }
     /* Phase 23 — compile to bytecode in place. Store both .js (source of
      * truth for editing) and .bc (what the runtime player loads). If the
      * compile fails we DON'T write the .js — keeping disk consistent. */
@@ -486,7 +493,18 @@ static esp_err_t write_handler(httpd_req_t *req)
     char name[64];
     bool is_params = false;
     if (!split_uri(req->uri, name, sizeof(name), &is_params)) {
-        return send_err_json(req, 400, "missing name");
+        // No name, or one too long even to look at. The body is read and
+        // thrown away first, so the client gets the answer instead of a reset
+        // connection.
+        char sink[256];
+        size_t left = req->content_len <= 64 * 1024 ? req->content_len : 0;
+        while (left > 0) {
+            int r = httpd_req_recv(req, sink, left < sizeof sink ? left : sizeof sink);
+            if (r <= 0) break;
+            left -= (size_t)r;
+        }
+        bool none = strcmp(req->uri, "/api/js/") == 0;
+        return send_err_json(req, 400, none ? "missing name" : BAD_NAME);
     }
     char *body = NULL; size_t body_len = 0;
     esp_err_t err = receive_body(req, &body, &body_len);
@@ -557,7 +575,8 @@ static esp_err_t write_handler(httpd_req_t *req)
     int ok = js_api_write_script(name, body, body_len, errbuf, sizeof(errbuf));
     free(body);
     if (!ok) {
-        bool is_validation = strncmp(errbuf, "compile", 7) == 0 || strncmp(errbuf, "validation", 10) == 0;
+        bool is_validation = strncmp(errbuf, "compile", 7) == 0 || strncmp(errbuf, "validation", 10) == 0
+                          || strcmp(errbuf, BAD_NAME) == 0;
         return send_err_json(req, is_validation ? 400 : 500, errbuf);
     }
     httpd_resp_set_type(req, "application/json");

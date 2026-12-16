@@ -1,4 +1,5 @@
-"""What an effect upload leaves on the lamp, also when it fails.
+"""What an effect upload leaves on the lamp, also when it fails, and which
+effect names the lamp stores.
 
 An effect is two files on the lamp: its source and the code compiled from it.
 An upload must leave either the whole new effect or exactly what was there
@@ -96,6 +97,59 @@ def test_an_update_replaces_the_whole_effect(lamp, clean):
     _delete(lamp, KEEP)
     assert _stored(lamp, KEEP)[0] == 404
     assert _used(lamp) == used, "the space of the effect came back"
+
+
+@pytest.mark.parametrize("length", [27, 28, 29, 31, 32])
+def test_an_effect_name_may_be_32_characters(lamp, clean, length):
+    """A file name on the lamp has room for a 27-character effect name; longer
+    names are stored under packed file names. Both sides of that step, and the
+    longest name."""
+    name = ("zz-test-Az09_-.cdefghijklmnopqrstuvwxyz")[:length - 1] + "Z"
+    assert len(name) == length
+    first, second = _source(3000, "a"), _source(4000, "b")
+    r = _put(lamp, name, first)
+    assert r.status_code == 200, r.text
+    status, source, code, loads = _stored(lamp, name)
+    assert (status, source, loads) == (200, first, True) and code
+    assert _names(lamp).count(name) == 1
+    # an update goes to the same effect, not to a second one
+    assert _put(lamp, name, second).status_code == 200
+    status, source, code, loads = _stored(lamp, name)
+    assert (status, source, loads) == (200, second, True) and code
+    assert _names(lamp).count(name) == 1
+    # a tune change rewrites the compiled code under the same name
+    r = requests.put(f"{lamp.base}/api/js/{name}/params", json={"wavelength": 17},
+                     headers=_auth(lamp), timeout=T)
+    assert r.status_code == 200, r.text
+    tunes = requests.get(f"{lamp.base}/api/js/{name}/params", headers=_auth(lamp), timeout=T).json()
+    assert {t["name"]: t["value"] for t in tunes["items"]}["wavelength"] == 17
+    r = requests.delete(f"{lamp.base}/api/js/{name}", headers=_auth(lamp), timeout=T)
+    assert r.status_code == 200, r.text
+    assert _stored(lamp, name)[:3] == (404, None, None), "source and compiled code are gone"
+    assert name not in _names(lamp)
+
+
+def test_long_effect_names_that_differ_at_the_end_are_two_effects(lamp, clean):
+    a, b = "zz-test-" + "n" * 23 + "a", "zz-test-" + "n" * 23 + "b"
+    shorter = a[:-1]
+    sources = {a: _source(3000, "a"), b: _source(3000, "b"), shorter: _source(3000, "c")}
+    for name, src in sources.items():
+        assert _put(lamp, name, src).status_code == 200, name
+    for name, src in sources.items():
+        assert _stored(lamp, name)[1] == src, name
+    _delete(lamp, a)
+    assert _stored(lamp, a)[0] == 404
+    assert _stored(lamp, b)[1] == sources[b] and _stored(lamp, shorter)[1] == sources[shorter]
+
+
+@pytest.mark.parametrize("name", ["z" * 33, "z" * 48, "z" * 80, ".zz-test-hidden"])
+def test_a_bad_effect_name_is_refused(lamp, clean, name):
+    used = _used(lamp)
+    r = _put(lamp, name, _source(3000, "a"))
+    assert r.status_code == 400
+    assert r.json()["message"] == "bad effect name (1-32 of A-Z a-z 0-9 _ - .)"
+    assert name not in _names(lamp)
+    assert _used(lamp) == used
 
 
 def test_a_tune_change_is_stored_with_the_effect(lamp, clean):

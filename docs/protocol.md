@@ -111,7 +111,7 @@ Stable endpoints. Newer endpoints are added in the companion specs.
 |---|---|---|
 | GET    | `/api/js`             | `{scripts:[…], playing:<name>\|null, effects:[{name, description, tags:[…], source:"hardcoded"\|"script"}]}` — `effects` is additive (same order as `scripts`) and is what an agent picks by: an effect's metadata comes from `// @description …` / `// @tags a,b` header lines, falling back to its leading comment block. |
 | GET    | `/api/js/<name>`      | Raw JS source. |
-| PUT    | `/api/js/<name>`      | Raw JS source. Validated + eval'd once before write. |
+| PUT    | `/api/js/<name>`      | Raw JS source. Validated + eval'd once before write. `<name>`: 1–32 of `A-Z a-z 0-9 _ - .`, not starting with `.`; otherwise 400 `bad effect name (1-32 of A-Z a-z 0-9 _ - .)`. |
 | DELETE | `/api/js/<name>`      | — |
 | POST   | `/api/play`           | `{file:"<name>", fps:<n>}` — load and run. |
 | POST   | `/api/stop`           | Stop JS playback. |

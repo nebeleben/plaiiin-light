@@ -17,6 +17,11 @@ esp_err_t js_storage_read(const char *name, char **out, size_t *len_out);
 // pulling the whole file off SPIFFS. ESP_ERR_NOT_FOUND if absent.
 esp_err_t js_storage_read_head(const char *name, char *buf, size_t cap);
 
+/** True for a name an effect can be stored under: 1 to 32 of A-Z a-z 0-9 _ - .
+ *  and not starting with a '.'. The writes below answer ESP_ERR_INVALID_ARG
+ *  for any other name. (How the name becomes file names: js_file_name.h.) */
+bool js_storage_name_ok(const char *name);
+
 /** Writes a script by name. Overwrites if it exists. If the write fails, the
  *  stored script is unchanged and nothing new is stored. */
 esp_err_t js_storage_write(const char *name, const char *source, size_t len);

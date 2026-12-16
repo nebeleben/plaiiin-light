@@ -1,4 +1,6 @@
 #include "js_storage.h"
+#include "js_file_name.h"
+#include "sdkconfig.h"
 
 #include "esp_spiffs.h"
 #include "esp_partition.h"
@@ -46,14 +48,41 @@ static bool name_is_valid(const char *name)
     return true;
 }
 
+// js_file_name.h fits every name an effect can be stored under into the 30
+// characters a file name has here.
+_Static_assert(CONFIG_SPIFFS_OBJ_NAME_LEN >= 32, "effect file names need 30 characters after the '/'");
+
+/* The path of an effect's source or compiled code. A name that can be looked
+ * up but not stored (33 to 48 characters) gets the path it always had: no
+ * such file can exist, so the lookup finds nothing. */
+static void effect_path(const char *name, bool compiled, char *out, size_t max_len)
+{
+    char file[JS_FILE_CAP];
+    if (js_file_from_name(name, compiled, file)) snprintf(out, max_len, "%s/%s", BASE_PATH, file);
+    else snprintf(out, max_len, "%s/%s.%s", BASE_PATH, name, compiled ? "bc" : "js");
+}
+
 static void full_path(const char *name, char *out, size_t max_len)
 {
-    snprintf(out, max_len, "%s/%s.js", BASE_PATH, name);
+    effect_path(name, false, out, max_len);
 }
 
 static void full_path_bc(const char *name, char *out, size_t max_len)
 {
-    snprintf(out, max_len, "%s/%s.bc", BASE_PATH, name);
+    effect_path(name, true, out, max_len);
+}
+
+/* The effect name if `file` (as readdir gives it) is the source of an effect.
+ * name: JS_FILE_NAME_MAX + 1 bytes. */
+static bool source_file(const char *file, char *name)
+{
+    bool compiled = false;
+    return js_name_from_file(file, name, &compiled) && !compiled;
+}
+
+bool js_storage_name_ok(const char *name)
+{
+    return js_file_name_ok(name);
 }
 
 /* How an effect file is written.
@@ -70,9 +99,9 @@ static void full_path_bc(const char *name, char *out, size_t max_len)
  * their labels, through js_storage_put_file()), with s_write_lock so that one
  * write uses them at a time (uploads come from the HTTP task and the BLE
  * task, compiled code is also rewritten when a tune changes, a timed scene
- * stores a frame from its own task). Fixed names, because a SPIFFS name is at
- * most 31 characters and "<name>.js" may already use them all. None ends in
- * .js or starts like a scene or an image, so no list sees them.
+ * stores a frame from its own task). Fixed names, because a file name has only
+ * 30 characters and an effect's may already use them all. None ends in .js or
+ * starts like an effect, a scene or an image, so no list sees them.
  * js_storage_init() removes one that a power cut left behind.
  *
  * The price: while an effect is updated, the old and the new version are both
@@ -141,7 +170,7 @@ esp_err_t js_storage_put_file(const char *path, const void *head, size_t head_le
 
 esp_err_t js_storage_write_bc(const char *name, const void *buf, size_t len)
 {
-    if (!name_is_valid(name) || !buf) return ESP_ERR_INVALID_ARG;
+    if (!js_file_name_ok(name) || !buf) return ESP_ERR_INVALID_ARG;
     if (len > MAX_SCRIPT_BYTES) return ESP_ERR_INVALID_SIZE;
     char path[96];
     full_path_bc(name, path, sizeof(path));
@@ -219,13 +248,8 @@ esp_err_t js_storage_list(char *out, size_t max_len)
     pos += snprintf(out + pos, max_len - pos, "[");
     struct dirent *entry;
     while ((entry = readdir(d)) != NULL) {
-        size_t len = strlen(entry->d_name);
-        if (len < 4 || strcmp(entry->d_name + len - 3, ".js") != 0) continue;
-        char name[MAX_NAME + 1];
-        size_t base_len = len - 3;
-        if (base_len > MAX_NAME) base_len = MAX_NAME;
-        memcpy(name, entry->d_name, base_len);
-        name[base_len] = 0;
+        char name[JS_FILE_NAME_MAX + 1];
+        if (!source_file(entry->d_name, name)) continue;
         pos += snprintf(out + pos, max_len - pos,
                         "%s\"%s\"", count ? "," : "", name);
         count++;
@@ -272,7 +296,7 @@ esp_err_t js_storage_read(const char *name, char **out, size_t *len_out)
 
 esp_err_t js_storage_write(const char *name, const char *source, size_t len)
 {
-    if (!name_is_valid(name) || !source) return ESP_ERR_INVALID_ARG;
+    if (!js_file_name_ok(name) || !source) return ESP_ERR_INVALID_ARG;
     if (len > MAX_SCRIPT_BYTES) return ESP_ERR_INVALID_SIZE;
     char path[96];
     full_path(name, path, sizeof(path));
@@ -286,7 +310,7 @@ esp_err_t js_storage_write(const char *name, const char *source, size_t len)
 esp_err_t js_storage_write_effect(const char *name, const char *source, size_t len,
                                   const void *bc, size_t bc_len)
 {
-    if (!name_is_valid(name) || !source || !bc) return ESP_ERR_INVALID_ARG;
+    if (!js_file_name_ok(name) || !source || !bc) return ESP_ERR_INVALID_ARG;
     if (len > MAX_SCRIPT_BYTES || bc_len > MAX_SCRIPT_BYTES) return ESP_ERR_INVALID_SIZE;
     char path[96], path_bc[96];
     full_path(name, path, sizeof(path));
@@ -443,9 +467,9 @@ esp_err_t js_storage_info(size_t *total, size_t *used, size_t *free_out, size_t 
         if (d) {
             struct dirent *entry;
             size_t count = 0;
+            char name[JS_FILE_NAME_MAX + 1];
             while ((entry = readdir(d)) != NULL) {
-                size_t len = strlen(entry->d_name);
-                if (len >= 4 && strcmp(entry->d_name + len - 3, ".js") == 0) count++;
+                if (source_file(entry->d_name, name)) count++;
             }
             closedir(d);
             *file_count = count;
@@ -536,13 +560,7 @@ int js_storage_collect_sorted(char (*out)[64], int max_names)
     int count = 0;
     struct dirent *entry;
     while ((entry = readdir(d)) != NULL && count < max_names) {
-        size_t len = strlen(entry->d_name);
-        if (len < 4 || strcmp(entry->d_name + len - 3, ".js") != 0) continue;
-        size_t base = len - 3;
-        if (base >= 64) base = 63;
-        memcpy(out[count], entry->d_name, base);
-        out[count][base] = 0;
-        count++;
+        if (source_file(entry->d_name, out[count])) count++;   // 64 bytes each, a name has at most 33
     }
     closedir(d);
     qsort(out, count, sizeof(out[0]), cmp_names);

@@ -102,6 +102,7 @@ idf_component_register(
         "plaiiin_mqtt.c"
         "time_sync.c"
         "js_storage.c"
+        "js_file_name.c"
         "js_player.c"
         "js_api.c"
         "mdns_service.c"
