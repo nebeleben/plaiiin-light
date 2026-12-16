@@ -2,11 +2,14 @@
 
 #include "esp_spiffs.h"
 #include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "scene_run.h"   // write counter for GET /api/debug/writes
 #include "plbc.h"  /* PLBC_MAGIC / PLBC_VERSION for the .bc freshness check */
 
 #include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -52,6 +55,68 @@ static void full_path_bc(const char *name, char *out, size_t max_len)
     snprintf(out, max_len, "%s/%s.bc", BASE_PATH, name);
 }
 
+/* How an effect file is written.
+ *
+ * Opening the stored file for writing empties it at once, so a write that
+ * then failed (no space) left an empty or cut-off file under the effect's
+ * name: an update destroyed the effect it was meant to replace, and a new
+ * effect showed up in the list with nothing in it. So the bytes go to a
+ * temporary file first. Only when all of them are stored does it take the
+ * place of the stored file. A write that fails changes nothing.
+ *
+ * Two fixed temporary names, one for the source and one for the compiled
+ * code, with s_write_lock so that one write uses them at a time (uploads come
+ * from the HTTP task and the BLE task, compiled code is also rewritten when a
+ * tune changes). Fixed names, because a SPIFFS name is at most 31 characters
+ * and "<name>.js" may already use them all. Neither ends in .js, so the
+ * effect list doesn't see them. js_storage_init() removes one that a power
+ * cut left behind.
+ *
+ * The price: while an effect is updated, the old and the new version are both
+ * on the storage, so an update needs free space for the whole new version. */
+static const char *TMP_JS = "/storage/~js.tmp";
+static const char *TMP_BC = "/storage/~bc.tmp";
+static SemaphoreHandle_t s_write_lock;
+
+static void write_lock(void)   { if (s_write_lock) xSemaphoreTake(s_write_lock, portMAX_DELAY); }
+static void write_unlock(void) { if (s_write_lock) xSemaphoreGive(s_write_lock); }
+
+/* All of buf into the temporary file, or no temporary file. open/write/close
+ * and not fopen/fwrite/fclose: stdio keeps the last part of a file back and
+ * writes it in fclose, whose result nobody looked at. That is how a
+ * 40000-byte upload ended as a 39936-byte file that counted as stored. */
+static bool write_tmp(const char *tmp, const void *buf, size_t len)
+{
+    int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    if (fd < 0) {
+        ESP_LOGE(TAG, "Can't open %s: %s", tmp, strerror(errno));
+        return false;
+    }
+    ssize_t wrote = write(fd, buf, len);
+    int werr = errno;
+    int closed = close(fd);
+    if (wrote == (ssize_t)len && closed == 0) return true;
+    ESP_LOGE(TAG, "Can't write %u bytes to %s: %s", (unsigned)len, tmp,
+             strerror(wrote == (ssize_t)len ? errno : werr));
+    unlink(tmp);
+    return false;
+}
+
+/* The finished temporary file takes the place of the stored one. SPIFFS can't
+ * rename onto an existing name, so the old file goes first. The rename needs
+ * one free page; if there is none, a clean-up turns the pages of the file
+ * just removed into free ones and the rename is tried once more. */
+static bool put_in_place(const char *tmp, const char *path)
+{
+    unlink(path);
+    if (rename(tmp, path) == 0) return true;
+    esp_spiffs_gc(FS_LABEL, 4096);
+    if (rename(tmp, path) == 0) return true;
+    ESP_LOGE(TAG, "Can't put %s in place: %s", path, strerror(errno));
+    unlink(tmp);
+    return false;
+}
+
 esp_err_t js_storage_write_bc(const char *name, const void *buf, size_t len)
 {
     if (!name_is_valid(name) || !buf) return ESP_ERR_INVALID_ARG;
@@ -59,11 +124,10 @@ esp_err_t js_storage_write_bc(const char *name, const void *buf, size_t len)
     char path[96];
     full_path_bc(name, path, sizeof(path));
     SCENE_RUN_COUNT_FILE_WRITE();
-    FILE *f = fopen(path, "wb");
-    if (!f) return ESP_FAIL;
-    size_t wrote = fwrite(buf, 1, len, f);
-    fclose(f);
-    return wrote == len ? ESP_OK : ESP_FAIL;
+    write_lock();
+    bool ok = write_tmp(TMP_BC, buf, len) && put_in_place(TMP_BC, path);
+    write_unlock();
+    return ok ? ESP_OK : ESP_FAIL;
 }
 
 esp_err_t js_storage_read_bc(const char *name, void **out, size_t *len_out)
@@ -108,6 +172,10 @@ esp_err_t js_storage_init(void)
         ESP_LOGE(TAG, "SPIFFS mount failed: %s", esp_err_to_name(err));
         return err;
     }
+    if (!s_write_lock) s_write_lock = xSemaphoreCreateMutex();
+    /* A write that a power cut interrupted leaves its temporary file. */
+    unlink(TMP_JS);
+    unlink(TMP_BC);
     size_t total = 0, used = 0;
     esp_spiffs_info(FS_LABEL, &total, &used);
     ESP_LOGI(TAG, "SPIFFS mounted at %s (%u / %u bytes used)", BASE_PATH, used, total);
@@ -186,15 +254,46 @@ esp_err_t js_storage_write(const char *name, const char *source, size_t len)
     char path[96];
     full_path(name, path, sizeof(path));
     SCENE_RUN_COUNT_FILE_WRITE();
-    FILE *f = fopen(path, "wb");
-    if (!f) {
-        ESP_LOGE(TAG, "Can't open %s: %s", path, strerror(errno));
-        return ESP_FAIL;
+    write_lock();
+    bool ok = write_tmp(TMP_JS, source, len) && put_in_place(TMP_JS, path);
+    write_unlock();
+    return ok ? ESP_OK : ESP_FAIL;
+}
+
+esp_err_t js_storage_write_effect(const char *name, const char *source, size_t len,
+                                  const void *bc, size_t bc_len)
+{
+    if (!name_is_valid(name) || !source || !bc) return ESP_ERR_INVALID_ARG;
+    if (len > MAX_SCRIPT_BYTES || bc_len > MAX_SCRIPT_BYTES) return ESP_ERR_INVALID_SIZE;
+    char path[96], path_bc[96];
+    full_path(name, path, sizeof(path));
+    full_path_bc(name, path_bc, sizeof(path_bc));
+    SCENE_RUN_COUNT_FILE_WRITE();
+    SCENE_RUN_COUNT_FILE_WRITE();
+    esp_err_t err = ESP_OK;
+    write_lock();
+    /* Both files are stored in full before either stored file is touched:
+     * running out of space, the usual failure, happens here. */
+    if (!write_tmp(TMP_JS, source, len)) {
+        err = ESP_FAIL;
+    } else if (!write_tmp(TMP_BC, bc, bc_len)) {
+        unlink(TMP_JS);
+        err = ESP_ERR_NOT_FINISHED;
+    } else {
+        /* The old compiled code goes first and the new one comes last. If
+         * the power fails in between, the source has no compiled code, and
+         * the start-up pass compiles it again: the two can't end up
+         * belonging to different versions. */
+        unlink(path_bc);
+        if (!put_in_place(TMP_JS, path)) {
+            unlink(TMP_BC);
+            err = ESP_FAIL;
+        } else if (!put_in_place(TMP_BC, path_bc)) {
+            err = ESP_ERR_NOT_FINISHED;
+        }
     }
-    size_t wrote = fwrite(source, 1, len, f);
-    fclose(f);
-    if (wrote != len) return ESP_FAIL;
-    return ESP_OK;
+    write_unlock();
+    return err;
 }
 
 esp_err_t js_storage_info(size_t *total, size_t *used, size_t *file_count)

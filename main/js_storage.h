@@ -17,8 +17,16 @@ esp_err_t js_storage_read(const char *name, char **out, size_t *len_out);
 // pulling the whole file off SPIFFS. ESP_ERR_NOT_FOUND if absent.
 esp_err_t js_storage_read_head(const char *name, char *buf, size_t cap);
 
-/** Writes a script by name. Overwrites if it exists. */
+/** Writes a script by name. Overwrites if it exists. If the write fails, the
+ *  stored script is unchanged and nothing new is stored. */
 esp_err_t js_storage_write(const char *name, const char *source, size_t len);
+/** Writes an effect: its source and the code compiled from it. Overwrites if
+ *  it exists. Both are stored in full before either stored file is replaced,
+ *  so if there is no space the stored effect is unchanged, and a new name
+ *  stays unused. ESP_FAIL: the source could not be stored.
+ *  ESP_ERR_NOT_FINISHED: the compiled code could not. */
+esp_err_t js_storage_write_effect(const char *name, const char *source, size_t len,
+                                  const void *bc, size_t bc_len);
 
 esp_err_t js_storage_remove(const char *name);
 
@@ -29,7 +37,8 @@ bool js_storage_exists(const char *name);
  *  separate <name>.bc file. The .js is the source of truth for editing;
  *  the .bc is what the runtime player loads. Writing the .js (via
  *  PUT /api/js/<name>) recompiles and overwrites the .bc.
- *  read_bc allocates *out (caller frees). */
+ *  read_bc allocates *out (caller frees). If write_bc fails, the stored
+ *  bytecode is unchanged. */
 esp_err_t js_storage_write_bc(const char *name, const void *buf, size_t len);
 esp_err_t js_storage_read_bc(const char *name, void **out, size_t *len_out);
 esp_err_t js_storage_remove_bc(const char *name);

@@ -464,16 +464,15 @@ int js_api_write_script(const char *name, const char *body, size_t len,
         if (err_buf && err_len) snprintf(err_buf, err_len, "bytecode too large");
         return 0;
     }
-    err = js_storage_write(name, body, len);
-    if (err != ESP_OK) {
-        free(bc);
-        if (err_buf && err_len) snprintf(err_buf, err_len, "write .js failed");
-        return 0;
-    }
-    err = js_storage_write_bc(name, bc, (size_t)n_bc);
+    /* Source and bytecode go in together: if either can't be stored, the
+     * effect that was stored under this name stays as it was. */
+    err = js_storage_write_effect(name, body, len, bc, (size_t)n_bc);
     free(bc);
     if (err != ESP_OK) {
-        if (err_buf && err_len) snprintf(err_buf, err_len, "write .bc failed");
+        if (err_buf && err_len) {
+            snprintf(err_buf, err_len, "%s",
+                     err == ESP_ERR_NOT_FINISHED ? "write .bc failed" : "write .js failed");
+        }
         return 0;
     }
     return 1;

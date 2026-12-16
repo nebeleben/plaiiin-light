@@ -1,0 +1,174 @@
+"""What an effect upload leaves on the lamp, also when it fails.
+
+An effect is two files on the lamp: its source and the code compiled from it.
+An upload must leave either the whole new effect or exactly what was there
+before.
+
+The last test fills the lamp's storage until uploads fail. It writes a few
+hundred KB to the flash and takes some minutes (a failing write can take over
+ten seconds), so it runs only with FILL_STORAGE=1.
+"""
+import os
+
+import pytest
+import requests
+
+T = 60                       # a write to a full storage can take over 10 s
+KEEP = "zz-test-keep"        # the effect whose stored version is watched
+FILL = "zz-test-fill"        # prefix of the effects that only take up space
+
+SINWAVE = os.path.join(os.path.dirname(__file__), "..", "..", "effects", "default", "sinwave.js")
+
+
+def _source(size, tag):
+    """The sine wave effect, padded with a comment to `size` bytes. `tag` makes
+    two versions of the same size differ."""
+    with open(SINWAVE, "rb") as f:
+        src = f.read()
+    return src + b"\n//" + tag.encode() * (size - len(src) - 4) + b"\n"
+
+
+def _auth(lamp):
+    return {"Authorization": f"Bearer {lamp.admin_token}"}
+
+
+def _put(lamp, name, source):
+    return requests.put(f"{lamp.base}/api/js/{name}", data=source, timeout=T,
+                        headers={**_auth(lamp), "Content-Type": "text/plain"})
+
+
+def _stored(lamp, name):
+    """What the lamp holds under `name`: (status, source, compiled code,
+    whether the compiled code loads)."""
+    src = requests.get(f"{lamp.base}/api/js/{name}", headers=_auth(lamp), timeout=T)
+    bc = requests.get(f"{lamp.base}/api/js/{name}.bc", headers=_auth(lamp), timeout=T)
+    tunes = requests.get(f"{lamp.base}/api/js/{name}/params", headers=_auth(lamp), timeout=T)
+    return (src.status_code, src.content if src.status_code == 200 else None,
+            bc.content if bc.status_code == 200 else None, tunes.status_code == 200)
+
+
+def _names(lamp):
+    scripts = requests.get(f"{lamp.base}/api/js", headers=_auth(lamp), timeout=T).json()["scripts"]
+    return [s["name"] if isinstance(s, dict) else s for s in scripts]
+
+
+def _free(lamp):
+    return requests.get(f"{lamp.base}/api/storage", headers=_auth(lamp), timeout=T).json()["free"]
+
+
+def _delete(lamp, name):
+    requests.delete(f"{lamp.base}/api/js/{name}", headers=_auth(lamp), timeout=T)
+
+
+@pytest.fixture
+def clean(lamp):
+    """Removes every effect these tests made, before and after."""
+    def sweep():
+        for name in _names(lamp):
+            if name.startswith("zz-test-"):
+                _delete(lamp, name)
+    sweep()
+    yield
+    sweep()
+
+
+def test_an_update_replaces_the_whole_effect(lamp, clean):
+    free = _free(lamp)
+    first, second = _source(6000, "a"), _source(9000, "b")
+    assert _put(lamp, KEEP, first).status_code == 200
+    status, source, code1, loads = _stored(lamp, KEEP)
+    assert (status, source, loads) == (200, first, True)
+    assert _put(lamp, KEEP, second).status_code == 200
+    status, source, code2, loads = _stored(lamp, KEEP)
+    assert (status, source, loads) == (200, second, True)
+    assert code2 is not None
+    assert _names(lamp).count(KEEP) == 1
+    # nothing but the effect is left: no working file of the write
+    assert not [n for n in _names(lamp) if "tmp" in n or "~" in n]
+    _delete(lamp, KEEP)
+    assert _stored(lamp, KEEP)[0] == 404
+    assert _free(lamp) == free, "the space of the effect came back"
+
+
+def test_a_tune_change_is_stored_with_the_effect(lamp, clean):
+    assert _put(lamp, KEEP, _source(6000, "a")).status_code == 200
+    before = _stored(lamp, KEEP)
+    r = requests.put(f"{lamp.base}/api/js/{KEEP}/params", json={"wavelength": 17},
+                     headers=_auth(lamp), timeout=T)
+    assert r.status_code == 200, r.text
+    after = _stored(lamp, KEEP)
+    assert after[1] == before[1], "the source is untouched"
+    assert after[3], "the compiled code still loads"
+    tunes = requests.get(f"{lamp.base}/api/js/{KEEP}/params", headers=_auth(lamp), timeout=T).json()
+    values = {t["name"]: t["value"] for t in tunes["items"]}
+    assert values["wavelength"] == 17
+
+
+def test_a_failed_upload_changes_nothing(lamp, clean):
+    """Fills the storage, then keeps uploading at each fill level on the way to
+    full. Whenever the lamp refuses an upload, what it holds must be what it
+    held before: the same effect under an existing name, nothing under a new
+    one."""
+    if os.environ.get("FILL_STORAGE") != "1":
+        pytest.skip("set FILL_STORAGE=1 to run (fills the lamp's storage, takes minutes)")
+    free_at_start = _free(lamp)
+    wrong = []
+    failed = {"new": 0, "update": 0}
+    count = [0]
+
+    def filler(size):
+        name = f"{FILL}{count[0]}"
+        count[0] += 1
+        r = _put(lamp, name, _source(size, "x"))
+        if r.status_code == 200:
+            return name
+        failed["new"] += 1
+        held = _stored(lamp, name)
+        if held[0] != 404 or name in _names(lamp):
+            wrong.append(f"new {size} B effect refused ({r.text}, {_free(lamp)} B free), "
+                         f"but the lamp holds {len(held[1] or b'')} bytes under its name")
+        return None
+
+    held = _source(8000, "a")
+    assert _put(lamp, KEEP, held).status_code == 200
+    held = _stored(lamp, KEEP)
+    assert held[3]
+
+    last = None
+    while True:
+        name = filler(40000)
+        if not name:
+            break
+        last = name
+    assert last, "not even one 40 KB effect fits"
+    _delete(lamp, last)                 # step back from full, then walk towards it
+
+    quiet = 0
+    for step in range(16):
+        for i, size in enumerate((30000, 12000, 3000)):
+            r = _put(lamp, KEEP, _source(size, "bcdefghijklmnopqrstuvwxyz"[(step * 3 + i) % 25]))
+            now = _stored(lamp, KEEP)
+            if r.status_code == 200:
+                if not now[3]:
+                    wrong.append(f"update to {size} B accepted, but its compiled code doesn't load")
+                held = now
+                continue
+            failed["update"] += 1
+            if now != held:
+                wrong.append(f"update to {size} B refused ({r.text}, {_free(lamp)} B free), but the "
+                             f"stored effect changed: source {len(now[1] or b'')} bytes "
+                             f"(was {len(held[1])}), compiled code "
+                             f"{'the same' if now[2] == held[2] else 'different'}, loads: {now[3]}")
+                _delete(lamp, KEEP)     # go on from a known version
+                assert _put(lamp, KEEP, _source(3000, "a")).status_code == 200
+                held = _stored(lamp, KEEP)
+        quiet = 0 if filler(6000) else quiet + 1
+        if quiet >= 2:
+            break
+
+    assert failed["new"] >= 1 and failed["update"] >= 1, f"the storage never got full: {failed}"
+    assert not wrong, "\n".join(wrong)
+    for name in _names(lamp):
+        if name.startswith("zz-test-"):
+            _delete(lamp, name)
+    assert _free(lamp) == free_at_start, "all the space came back"
