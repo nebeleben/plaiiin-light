@@ -841,27 +841,42 @@ def test_state_says_begun_only_with_the_start_look(lamp, scenes, kept):
     """/api/state read without a pause round the start: "waiting" turns false
     only once the start look is up. It used to follow the clock alone and said
     "begun" for the few milliseconds before the player had stepped (about one
-    start in eight was caught with the old look)."""
+    start in eight was caught with the old look).
+
+    The watch lasts until the lamp says "begun", not a fixed 200 ms: on a busy
+    2.4 GHz network an answer now and then takes a few hundred ms to arrive
+    (seen on an ESP32-C5 and on a tower lamp), and the run then looked as if
+    it had never started. Whether the lamp began on time is judged from the
+    position it reports itself, which a slow answer does not change."""
     _need_clock(lamp)
     assert scenes.put("tl-gap", {"brightness": 150, "cues": [{"at": 5, "brightness": 151}]}).status_code == 200
     for i in range(20):
         assert lamp.post("/api/brightness", json={"brightness": 40}).status_code == 200
+        t0 = time.time()
         now, t_ref = _lamp_now(lamp)
+        off = (t_ref - t0) / 2   # `start` below is right to within half that round trip
         got = _start(lamp, "tl-gap", {"startAt": int(now) + 700})
         assert got["timed"] is True and got["clock"] is True, got
         start = t_ref + 0.7
         time.sleep(max(0, start - 0.12 - time.time()))
-        seen_begun = False
-        while time.time() < start + 0.2:
+        begun = None   # (when the request went out, the position in its answer)
+        while time.time() < start + 3.0 and (begun is None or time.time() < start + 0.2):
+            sent = time.time()
             s = _state(lamp)
             tl = s["timeline"]
             assert tl, (i, s)
             if tl["waiting"]:
-                assert s["brightness"] == 40 and not seen_begun, (i, "waiting with the start look", s)
+                assert s["brightness"] == 40 and begun is None, (i, "waiting with the start look", s)
             else:
                 assert s["brightness"] == 150, (i, "begun with the old look", s)
-                seen_begun = True
-        assert seen_begun, (i, "the run never started")
+                if begun is None:
+                    begun = (sent, tl["pos"])
+        assert begun, (i, "the run never started")
+        # The lamp read that position after the request went out, so its run
+        # began no earlier than `sent - pos` on this computer's clock.
+        sent, pos = begun
+        late = sent - pos - start
+        assert late <= 0.2 + off, (i, f"the lamp began {late:.2f} s late", begun)
         assert lamp.post("/api/stop").status_code == 200
 
 
