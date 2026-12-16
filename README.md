@@ -150,8 +150,9 @@ because the 5.5 radio stack doesn't fit the shared OTA slots at `-Og`.
 Even so a 4 MB C5 sits at ~97% of an OTA slot (Espressif's Wi-Fi 6 + BLE 5
 blobs are ~250 KB larger than the 5.3.2 ones and can't be trimmed), so
 treat it as a bring-up target: a C5-based lamp wants the 8 MB module and
-its own partition table. The lamp still uses 2.4 GHz only; 5 GHz isn't
-wired up.
+its own partition table. The lamp stays on 2.4 GHz on purpose: swarm
+packets go out on the access point's channel and every other chip is
+2.4 GHz only, so a C5 on a 5 GHz channel could not swarm with them.
 
 Boards that expose only the SoC's native USB-Serial/JTAG port (S3 Super
 Mini, C5 DevKit) can wedge esptool on macOS after a few monitor/flash

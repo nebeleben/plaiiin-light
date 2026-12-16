@@ -9,6 +9,7 @@
 #include "esp_log.h"
 #include "esp_mac.h"
 #include "esp_netif.h"
+#include "soc/soc_caps.h"
 #include <string.h>
 
 static const char *TAG = "wifi";
@@ -32,7 +33,18 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base,
     // scan the STA interface comes up with no target configured — connecting
     // would fail and the retry loop would fight the scan.
     if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_STA_START) {
-        if (s_mode == PLAIIIN_WIFI_STA) esp_wifi_connect();
+        if (s_mode == PLAIIIN_WIFI_STA) {
+#if SOC_WIFI_SUPPORT_5G
+            // A dual-band chip (ESP32-C5) stays on 2.4 GHz. Swarm packets go
+            // out on the channel the lamp shares with its access point, and
+            // every other lamp is 2.4 GHz only: on a 5 GHz channel this lamp
+            // would hear none of them and none would hear it. Wi-Fi must be
+            // started for this call, so it sits here, before the connect.
+            esp_err_t berr = esp_wifi_set_band_mode(WIFI_BAND_MODE_2G_ONLY);
+            if (berr != ESP_OK) ESP_LOGW(TAG, "2.4 GHz only not set: %s", esp_err_to_name(berr));
+#endif
+            esp_wifi_connect();
+        }
     } else if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_STA_DISCONNECTED) {
         s_connected = false;
         if (s_mode == PLAIIIN_WIFI_STA) {
