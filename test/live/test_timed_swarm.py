@@ -54,9 +54,11 @@ def _state(lamp):
 def _put_back(lamp, s, current):
     lamp.post("/api/color", json={"color": s["color"]})
     lamp.post("/api/brightness", json={"brightness": s["brightness"]})
+    # The effect first, then the mode: selecting an effect does not change the
+    # mode, and a member in another mode may have changed this lamp's.
     if s["mode"] == "js" and current:
         lamp.post("/api/play", json={"file": current})
-    elif s["mode"] in ("api", "js", "frame"):
+    if s["mode"] in ("api", "js", "frame"):
         lamp.post("/api/mode", json={"mode": s["mode"]})
     lamp.post("/api/power", json={"on": s["on"]})
     if not s["on"]:

@@ -54,8 +54,12 @@ static int s_fps = JS_DEFAULT_FPS;
 static char s_current_name[64] = {0};
 static char s_last_err[160] = {0};
 
-/* Active program — loaded from .bc by player_task. Owned by the task. */
+/* Active program — loaded from .bc by player_task. Owned by the task.
+ * s_active_name is the effect it was loaded from. That is not always
+ * s_current_name: a start of another effect sets s_current_name first and
+ * then waits for this program's task to end. Both guarded by s_lock. */
 static plbc_program_t *s_active_prog = NULL;
+static char s_active_name[64] = {0};
 
 /* Timed scenes: a clocked start (effect time and seed given), a pending
  * re-base of the running effect's clock, and tunes to apply once the program
@@ -168,14 +172,16 @@ static void get_render_grid(int *w, int *h, bool *is_wormhole, bool *is_cube)
 static void player_task(void *arg)
 {
     (void) arg;
-    ESP_LOGI(TAG, "Player task started for '%s'", s_current_name);
+    char name[sizeof(s_current_name)];   /* the effect this task plays, whatever is started next */
+    snprintf(name, sizeof(name), "%s", s_current_name);
+    ESP_LOGI(TAG, "Player task started for '%s'", name);
 
     /* Load the compiled bytecode from storage. */
     void *bc_buf = NULL;
     size_t bc_len = 0;
-    if (js_storage_read_bc(s_current_name, &bc_buf, &bc_len) != ESP_OK) {
+    if (js_storage_read_bc(name, &bc_buf, &bc_len) != ESP_OK) {
         snprintf(s_last_err, sizeof(s_last_err),
-                 "no .bc for '%s' — re-PUT to recompile", s_current_name);
+                 "no .bc for '%s' — re-PUT to recompile", name);
         ESP_LOGE(TAG, "%s", s_last_err);
         s_running = false; s_task = NULL; vTaskDelete(NULL);
         return;
@@ -242,6 +248,7 @@ static void player_task(void *arg)
 
     xSemaphoreTake(s_lock, portMAX_DELAY);
     s_active_prog = prog;
+    snprintf(s_active_name, sizeof(s_active_name), "%s", name);
     rt.base_r = s_base_r;
     rt.base_g = s_base_g;
     rt.base_b = s_base_b;
@@ -336,6 +343,7 @@ static void player_task(void *arg)
 
     xSemaphoreTake(s_lock, portMAX_DELAY);
     s_active_prog = NULL;
+    s_active_name[0] = 0;
     xSemaphoreGive(s_lock);
 
     plbc_runtime_free(&rt);
@@ -503,25 +511,29 @@ void js_player_set_current_name(const char *name)
     snprintf(s_current_name, sizeof(s_current_name), "%s", name);
 }
 
-int js_player_apply_params_json(const char *json, size_t len)
+int js_player_apply_params_json(const char *name, const char *json, size_t len)
 {
-    if (!json || s_current_name[0] == '\0') return 0;
+    if (!name || !json) return 0;
+    /* Only into the program loaded from that effect. While another effect is
+     * being started, s_current_name is already the new one and the program
+     * still the old one: tune values for the new effect, arriving then from
+     * a swarm member, went into the old program wherever a tune name matched,
+     * and the old program was written into the new effect's file. */
+    uint8_t *buf = NULL;
+    int n = 0, updated = 0;
     xSemaphoreTake(s_lock, portMAX_DELAY);
-    int updated = 0;
-    if (s_active_prog) {
+    if (s_active_prog && strcmp(s_active_name, name) == 0) {
         updated = plbc_apply_params_json(s_active_prog, json, len);
-    }
-    xSemaphoreGive(s_lock);
-    /* Persist by re-serializing the program to its .bc file. We do this
-     * outside the lock so other tasks aren't blocked on flash writes. */
-    if (updated > 0 && s_active_prog) {
-        uint8_t *buf = (uint8_t *)malloc(8192);
-        if (buf) {
-            int n = plbc_serialize(s_active_prog, buf, 8192);
-            if (n > 0) js_storage_write_bc(s_current_name, buf, (size_t)n);
-            free(buf);
+        /* Copied out under the lock: the task frees the program when it ends. */
+        if (updated > 0 && (buf = (uint8_t *)malloc(8192)) != NULL) {
+            n = plbc_serialize(s_active_prog, buf, 8192);
         }
     }
+    xSemaphoreGive(s_lock);
+    /* Persisted outside the lock, so the render loop doesn't wait for the
+     * flash write. */
+    if (n > 0) js_storage_write_bc(name, buf, (size_t)n);
+    free(buf);
     return updated;
 }
 

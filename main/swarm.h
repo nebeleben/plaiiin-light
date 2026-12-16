@@ -22,9 +22,10 @@
  * WiFi-task context) and coalesces local-change notifications
  * (swarm_notify_state) into a broadcast at most ~10x/second.
  *
- * Loop prevention: applying a received snapshot sets an internal flag that
- * makes swarm_notify_state() a no-op for the duration, so re-applying a
- * peer's state never triggers a broadcast of our own.
+ * Loop prevention: while the worker task applies a received packet, the
+ * swarm_notify_*() calls that apply makes are no-ops, so re-applying a
+ * peer's state never triggers a broadcast of our own. A change made on any
+ * other task at that moment is sent as always.
  */
 
 #ifdef __cplusplus
@@ -65,7 +66,8 @@ int swarm_get_channel(void);
 /** Cheap, callable from any task (HTTP handler, BLE, MQTT, buttons): marks
  *  local state dirty so the worker task broadcasts a fresh snapshot ~100 ms
  *  from now (coalescing rapid successive calls into one broadcast). No-op
- *  when not an active member, or while applying a received snapshot. */
+ *  when not an active member, and on the worker task while it applies a
+ *  received packet (a change made on any other task meanwhile is still sent). */
 void swarm_notify_state(void);
 
 /** Announce that scene `name` was just activated here (2.7.0, "PLSW" v2

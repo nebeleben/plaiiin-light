@@ -114,6 +114,25 @@ static SemaphoreHandle_t s_write_lock;
 static void write_lock(void)   { if (s_write_lock) xSemaphoreTake(s_write_lock, portMAX_DELAY); }
 static void write_unlock(void) { if (s_write_lock) xSemaphoreGive(s_write_lock); }
 
+/* The new file takes the stored one's place in two steps (the old one is
+ * removed, the new one renamed), an effect's two files in more. In between
+ * the name has no file, and a file that is removed while another task reads
+ * it can't be read on. That happens: a lamp in a swarm rewrites an effect's
+ * compiled code on the swarm task when a member's tune change arrives, and a
+ * start of that effect from the HTTP task at that moment was answered "script
+ * not found" or "play failed".
+ *
+ * s_place_lock is held for the exchange and by everything in this file that
+ * reads, lists or removes an effect, for as long as it has the file or the
+ * directory open: a reader sees the old file or the new one, whole. It is
+ * recursive (the exchange of an effect holds it over both files) and is never
+ * held while waiting for s_write_lock; a write takes s_write_lock first and
+ * this one only for the exchange, which is short next to the write itself. */
+static SemaphoreHandle_t s_place_lock;
+
+static void place_lock(void)   { if (s_place_lock) xSemaphoreTakeRecursive(s_place_lock, portMAX_DELAY); }
+static void place_unlock(void) { if (s_place_lock) xSemaphoreGiveRecursive(s_place_lock); }
+
 /* Both parts into the temporary file, one after the other, or no temporary
  * file. b may be NULL. open/write/close and not fopen/fwrite/fclose: stdio
  * keeps the last part of a file back and writes it in fclose, whose result
@@ -148,13 +167,55 @@ static bool write_tmp(const char *tmp, const void *buf, size_t len)
  * just removed into free ones and the rename is tried once more. */
 static bool put_in_place(const char *tmp, const char *path)
 {
+    place_lock();
     unlink(path);
-    if (rename(tmp, path) == 0) return true;
-    esp_spiffs_gc(FS_LABEL, 4096);
-    if (rename(tmp, path) == 0) return true;
-    ESP_LOGE(TAG, "Can't put %s in place: %s", path, strerror(errno));
-    unlink(tmp);
-    return false;
+    bool ok = rename(tmp, path) == 0;
+    if (!ok) {
+        esp_spiffs_gc(FS_LABEL, 4096);
+        ok = rename(tmp, path) == 0;
+    }
+    if (!ok) {
+        ESP_LOGE(TAG, "Can't put %s in place: %s", path, strerror(errno));
+        unlink(tmp);
+    }
+    place_unlock();
+    return ok;
+}
+
+/* The whole file into a new buffer, with a 0 after its last byte. */
+static esp_err_t read_whole(const char *path, char **out, size_t *len_out)
+{
+    place_lock();
+    esp_err_t err = ESP_OK;
+    FILE *f = fopen(path, "rb");
+    if (!f) {
+        err = ESP_ERR_NOT_FOUND;
+    } else {
+        fseek(f, 0, SEEK_END);
+        long sz = ftell(f);
+        fseek(f, 0, SEEK_SET);
+        char *buf = NULL;
+        if (sz < 0 || sz > MAX_SCRIPT_BYTES) err = ESP_ERR_INVALID_SIZE;
+        else if (!(buf = malloc((size_t)sz + 1))) err = ESP_ERR_NO_MEM;
+        else {
+            size_t n = fread(buf, 1, (size_t)sz, f);
+            buf[n] = 0;
+            *out = buf;
+            if (len_out) *len_out = n;
+        }
+        fclose(f);
+    }
+    place_unlock();
+    return err;
+}
+
+static bool is_stored(const char *path)
+{
+    struct stat st;
+    place_lock();
+    bool there = stat(path, &st) == 0;
+    place_unlock();
+    return there;
 }
 
 esp_err_t js_storage_put_file(const char *path, const void *head, size_t head_len,
@@ -186,19 +247,7 @@ esp_err_t js_storage_read_bc(const char *name, void **out, size_t *len_out)
     if (!name_is_valid(name) || !out) return ESP_ERR_INVALID_ARG;
     char path[96];
     full_path_bc(name, path, sizeof(path));
-    FILE *f = fopen(path, "rb");
-    if (!f) return ESP_ERR_NOT_FOUND;
-    fseek(f, 0, SEEK_END);
-    long sz = ftell(f);
-    fseek(f, 0, SEEK_SET);
-    if (sz < 0 || sz > MAX_SCRIPT_BYTES) { fclose(f); return ESP_ERR_INVALID_SIZE; }
-    void *buf = malloc(sz);
-    if (!buf) { fclose(f); return ESP_ERR_NO_MEM; }
-    size_t n = fread(buf, 1, sz, f);
-    fclose(f);
-    *out = buf;
-    if (len_out) *len_out = n;
-    return ESP_OK;
+    return read_whole(path, (char **)out, len_out);
 }
 
 esp_err_t js_storage_remove_bc(const char *name)
@@ -206,8 +255,10 @@ esp_err_t js_storage_remove_bc(const char *name)
     if (!name_is_valid(name)) return ESP_ERR_INVALID_ARG;
     char path[96];
     full_path_bc(name, path, sizeof(path));
-    if (unlink(path) != 0) return ESP_ERR_NOT_FOUND;
-    return ESP_OK;
+    place_lock();
+    int gone = unlink(path);
+    place_unlock();
+    return gone == 0 ? ESP_OK : ESP_ERR_NOT_FOUND;
 }
 
 esp_err_t js_storage_init(void)
@@ -224,6 +275,7 @@ esp_err_t js_storage_init(void)
         return err;
     }
     if (!s_write_lock) s_write_lock = xSemaphoreCreateMutex();
+    if (!s_place_lock) s_place_lock = xSemaphoreCreateRecursiveMutex();
     /* A write that a power cut interrupted leaves its temporary file. */
     unlink(TMP_JS);
     unlink(TMP_BC);
@@ -237,9 +289,11 @@ esp_err_t js_storage_init(void)
 esp_err_t js_storage_list(char *out, size_t max_len)
 {
     if (!out || max_len == 0) return ESP_ERR_INVALID_ARG;
+    place_lock();
     DIR *d = opendir(BASE_PATH);
     if (!d) {
         // Empty dir is fine.
+        place_unlock();
         snprintf(out, max_len, "[]");
         return ESP_OK;
     }
@@ -257,6 +311,7 @@ esp_err_t js_storage_list(char *out, size_t max_len)
     }
     snprintf(out + pos, max_len - pos, "]");
     closedir(d);
+    place_unlock();
     return ESP_OK;
 }
 
@@ -265,10 +320,12 @@ esp_err_t js_storage_read_head(const char *name, char *buf, size_t cap)
     if (!name_is_valid(name) || !buf || cap == 0) return ESP_ERR_INVALID_ARG;
     char path[96];
     full_path(name, path, sizeof(path));
+    place_lock();
     FILE *f = fopen(path, "rb");
+    size_t n = f ? fread(buf, 1, cap - 1, f) : 0;
+    if (f) fclose(f);
+    place_unlock();
     if (!f) return ESP_ERR_NOT_FOUND;
-    size_t n = fread(buf, 1, cap - 1, f);
-    fclose(f);
     buf[n] = 0;
     return ESP_OK;
 }
@@ -278,20 +335,7 @@ esp_err_t js_storage_read(const char *name, char **out, size_t *len_out)
     if (!name_is_valid(name) || !out) return ESP_ERR_INVALID_ARG;
     char path[96];
     full_path(name, path, sizeof(path));
-    FILE *f = fopen(path, "rb");
-    if (!f) return ESP_ERR_NOT_FOUND;
-    fseek(f, 0, SEEK_END);
-    long sz = ftell(f);
-    fseek(f, 0, SEEK_SET);
-    if (sz < 0 || sz > MAX_SCRIPT_BYTES) { fclose(f); return ESP_ERR_INVALID_SIZE; }
-    char *buf = (char *)malloc(sz + 1);
-    if (!buf) { fclose(f); return ESP_ERR_NO_MEM; }
-    size_t n = fread(buf, 1, sz, f);
-    fclose(f);
-    buf[n] = 0;
-    *out = buf;
-    if (len_out) *len_out = n;
-    return ESP_OK;
+    return read_whole(path, out, len_out);
 }
 
 esp_err_t js_storage_write(const char *name, const char *source, size_t len)
@@ -331,6 +375,7 @@ esp_err_t js_storage_write_effect(const char *name, const char *source, size_t l
          * the power fails in between, the source has no compiled code, and
          * the start-up pass compiles it again: the two can't end up
          * belonging to different versions. */
+        place_lock();   /* one exchange: no reader meets the source without its code */
         unlink(path_bc);
         if (!put_in_place(TMP_JS, path)) {
             unlink(TMP_BC);
@@ -338,6 +383,7 @@ esp_err_t js_storage_write_effect(const char *name, const char *source, size_t l
         } else if (!put_in_place(TMP_BC, path_bc)) {
             err = ESP_ERR_NOT_FINISHED;
         }
+        place_unlock();
     }
     write_unlock();
     return err;
@@ -463,6 +509,7 @@ esp_err_t js_storage_info(size_t *total, size_t *used, size_t *free_out, size_t 
         *free_out = usable;
     }
     if (file_count) {
+        place_lock();
         DIR *d = opendir(BASE_PATH);
         if (d) {
             struct dirent *entry;
@@ -474,6 +521,7 @@ esp_err_t js_storage_info(size_t *total, size_t *used, size_t *free_out, size_t 
             closedir(d);
             *file_count = count;
         }
+        place_unlock();
     }
     return ESP_OK;
 }
@@ -483,10 +531,11 @@ esp_err_t js_storage_remove(const char *name)
     if (!name_is_valid(name)) return ESP_ERR_INVALID_ARG;
     char path[96];
     full_path(name, path, sizeof(path));
-    if (unlink(path) != 0) {
-        if (errno == ENOENT) return ESP_ERR_NOT_FOUND;
-        return ESP_FAIL;
-    }
+    place_lock();
+    int gone = unlink(path);
+    int why = errno;
+    place_unlock();
+    if (gone != 0) return why == ENOENT ? ESP_ERR_NOT_FOUND : ESP_FAIL;
     return ESP_OK;
 }
 
@@ -495,8 +544,7 @@ bool js_storage_exists(const char *name)
     if (!name_is_valid(name)) return false;
     char path[96];
     full_path(name, path, sizeof(path));
-    struct stat st;
-    return stat(path, &st) == 0;
+    return is_stored(path);
 }
 
 bool js_storage_bc_exists(const char *name)
@@ -504,8 +552,7 @@ bool js_storage_bc_exists(const char *name)
     if (!name_is_valid(name)) return false;
     char path[96];
     full_path_bc(name, path, sizeof(path));
-    struct stat st;
-    return stat(path, &st) == 0;
+    return is_stored(path);
 }
 
 bool js_storage_bc_current(const char *name)
@@ -513,8 +560,9 @@ bool js_storage_bc_current(const char *name)
     if (!name_is_valid(name)) return false;
     char path[96];
     full_path_bc(name, path, sizeof(path));
+    place_lock();
     FILE *f = fopen(path, "rb");
-    if (!f) return false;
+    if (!f) { place_unlock(); return false; }
 
     /* Cheap reject first: magic(4) + version(1). */
     unsigned char hdr[5];
@@ -523,6 +571,7 @@ bool js_storage_bc_current(const char *name)
         memcmp(hdr, PLBC_MAGIC, 4) != 0 ||
         hdr[4] != PLBC_VERSION) {
         fclose(f);
+        place_unlock();
         return false;
     }
 
@@ -534,10 +583,11 @@ bool js_storage_bc_current(const char *name)
      * plbc_load() — the exact reader the player uses. If it doesn't load, the
      * .bc is stale; return false so the boot pass recompiles it from .js. */
     uint8_t *buf = (uint8_t *)malloc(BC_VALIDATE_MAX);
-    if (!buf) { fclose(f); return true; }   /* OOM: assume current, don't churn */
+    if (!buf) { fclose(f); place_unlock(); return true; }   /* OOM: assume current, don't churn */
     rewind(f);
     size_t len = fread(buf, 1, BC_VALIDATE_MAX, f);
     fclose(f);
+    place_unlock();
 
     plbc_program_t *prog = (plbc_program_t *)malloc(sizeof(*prog));
     if (!prog) { free(buf); return true; }  /* OOM: assume current */
@@ -555,14 +605,16 @@ static int cmp_names(const void *a, const void *b)
 int js_storage_collect_sorted(char (*out)[64], int max_names)
 {
     if (!out || max_names <= 0) return 0;
+    place_lock();
     DIR *d = opendir(BASE_PATH);
-    if (!d) return 0;
+    if (!d) { place_unlock(); return 0; }
     int count = 0;
     struct dirent *entry;
     while ((entry = readdir(d)) != NULL && count < max_names) {
         if (source_file(entry->d_name, out[count])) count++;   // 64 bytes each, a name has at most 33
     }
     closedir(d);
+    place_unlock();
     qsort(out, count, sizeof(out[0]), cmp_names);
     return count;
 }

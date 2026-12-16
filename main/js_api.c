@@ -324,10 +324,7 @@ static esp_err_t apply_params(const char *name, const char *body, size_t len, bo
     free(prog);
     if (!live) return ESP_OK;
     /* Push live values into the running player if it's playing this script. */
-    const char *playing = js_player_current_name();
-    if (playing && strcmp(playing, name) == 0) {
-        js_player_apply_params_json(body, len);
-    }
+    js_player_apply_params_json(name, body, len);
     swarm_notify_params(name);   // tunes follow in the swarm
     return ESP_OK;
 }
@@ -556,10 +553,7 @@ static esp_err_t write_handler(httpd_req_t *req)
         if (n_bc > 0) js_storage_write_bc(name, out_bc, (size_t)n_bc);
         free(out_bc);
         /* Push live values into the running player if it's playing this script. */
-        const char *playing = js_player_current_name();
-        if (playing && strcmp(playing, name) == 0) {
-            js_player_apply_params_json(body, body_len);
-        }
+        js_player_apply_params_json(name, body, body_len);
         free(body);
         swarm_notify_params(name);   // tunes follow in the swarm
         char buf[2048];

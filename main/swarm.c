@@ -192,7 +192,8 @@ static bool    s_own_mac_valid = false;
 
 static uint32_t s_seq = 0;   // next sequence number to send
 
-// Loop prevention: swarm_notify_state() is a no-op while true.
+// Loop prevention: true while the worker applies a received packet. What the
+// apply itself changes is not announced (see applying_here()).
 static volatile bool s_applying = false;
 
 // TX coalescing.
@@ -1286,10 +1287,21 @@ void swarm_get_id(char *out, size_t len)
 
 int swarm_get_channel(void) { return s_channel; }
 
+// True on the worker task while it applies a received packet: the changes
+// that apply makes are a member's, not ours, and are not sent back. Only
+// there. A change made on any other task at that moment (a request, a button)
+// is the user's and goes out like any other: applying tune values rewrites
+// the effect's file and takes 0.1 to 0.3 s, and an effect started on the lamp
+// in that time used to play here and nowhere else in the swarm.
+static bool applying_here(void)
+{
+    return s_applying && xTaskGetCurrentTaskHandle() == s_worker_task_handle;
+}
+
 void swarm_notify_state(void)
 {
     if (!s_member || !s_enabled) return;
-    if (s_applying) return;
+    if (applying_here()) return;
     if (!s_tx_pending) {
         s_tx_pending_since_ms = now_ms();
     }
@@ -1301,7 +1313,7 @@ void swarm_notify_state(void)
 
 void swarm_notify_scene(const char *name)
 {
-    if (!s_member || !s_enabled || s_applying || !name) return;
+    if (!s_member || !s_enabled || applying_here() || !name) return;
     taskENTER_CRITICAL(&s_ext_lock);
     snprintf(s_scene_name, sizeof(s_scene_name), "%s", name);
     s_scene_pending = true;
@@ -1313,7 +1325,7 @@ void swarm_notify_run_ended(void)
 {
     // A run ended while applying a peer's packet sends nothing (no loop).
     if (!s_member || !s_enabled) return;
-    if (s_applying && xTaskGetCurrentTaskHandle() == s_worker_task_handle) return;
+    if (applying_here()) return;
     taskENTER_CRITICAL(&s_ext_lock);
     s_snapshot_repeats = SW_RUN_END_REPEATS;
     // At once, not with some later change: a save or delete of the running
@@ -1333,7 +1345,7 @@ void swarm_notify_timed(const char *name, int64_t start_at_ms, bool on)
     // swarm): a start made on another task while the worker applies some
     // packet is still sent — a lost kind 3 is not healed by a later packet.
     if (!s_member || !s_enabled || !name) return;
-    if (s_applying && xTaskGetCurrentTaskHandle() == s_worker_task_handle) return;
+    if (applying_here()) return;
     taskENTER_CRITICAL(&s_ext_lock);
     snprintf(s_timed_name, sizeof(s_timed_name), "%s", name);
     s_timed_start_ms = start_at_ms;
@@ -1352,7 +1364,7 @@ void swarm_notify_timed(const char *name, int64_t start_at_ms, bool on)
 
 void swarm_notify_params(const char *name)
 {
-    if (!s_member || !s_enabled || s_applying || !name) return;
+    if (!s_member || !s_enabled || applying_here() || !name) return;
     taskENTER_CRITICAL(&s_ext_lock);
     if (!s_params_pending || strcmp(s_params_name, name) != 0) {
         s_params_pending_since_ms = now_ms();
