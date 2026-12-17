@@ -3,8 +3,10 @@
 #include "error_light.h"
 #include "frame_store.h"
 #include "image_store.h"
+#include "js_storage.h"
 #include "led_control.h"
 #include "mdns_service.h"
+#include "scene_store.h"
 
 #include "esp_log.h"
 #include "esp_system.h"
@@ -81,7 +83,17 @@ esp_err_t factory_reset_full(bool reboot)
     // pins, pixel-group, orientation, button mappings) is intentionally KEPT
     // so the device is still operational on the next boot — the user just
     // needs to put it back on a network and re-pair an AI key.
-    ESP_LOGW(TAG, "Personal-data reset — wifi creds, mode/colors, current_js, ai_api_key, pairing");
+    ESP_LOGW(TAG, "Personal-data reset — drawings, scenes, wifi creds, mode/colors, current_js, ai_api_key, pairing");
+    // The drawn frame, the saved images and the scenes are personal data too:
+    // left on the storage, whoever pairs the lamp next could read them. The
+    // reset over the plug runs before app_main() mounts the storage, so it is
+    // mounted here if need be. They go before the settings: if the power is
+    // cut in between, the lamp is still its owner's and the reset is simply
+    // done again, instead of an open lamp with the last owner's content.
+    if (js_storage_init() != ESP_OK) ESP_LOGE(TAG, "storage not mounted: frame, images and scenes not erased");
+    frame_store_erase();
+    image_store_erase_all();
+    scene_store_erase_all();
     static const char *const keys[] = {
         CONFIG_KEY_WIFI_SSID,
         CONFIG_KEY_WIFI_PASS,
@@ -97,6 +109,12 @@ esp_err_t factory_reset_full(bool reboot)
         CONFIG_KEY_BASE_COLOR,
         CONFIG_KEY_LAST_COLOR,
         CONFIG_KEY_POWER_ON,
+        // The names of the image and the scene last shown and of the timed
+        // scene that was playing. The default mode and no effect is also what
+        // a colour-only scene leaves, so its name would be reported again.
+        CONFIG_KEY_CUR_IMAGE,
+        CONFIG_KEY_CUR_SCENE,
+        CONFIG_KEY_TL_RUN,
         CONFIG_KEY_AI_API_KEY,
         // Pairing is per-device personal data — wipe on full reset so the
         // device returns to its default unpaired state for the next owner.
@@ -149,11 +167,6 @@ esp_err_t factory_reset_full(bool reboot)
             ESP_LOGW(TAG, "Name reset to factory '%s' (+MAC suffix on next boot)", factory_name);
         }
     }
-    // The drawn frame is personal data too (Draw/frame mode) — without this
-    // it survives on SPIFFS past the wipe and GET /api/frame would still
-    // serve the previous owner's picture to whoever pairs the lamp next.
-    frame_store_erase();
-    image_store_erase_all();
     confirm_blink(0, 100, 255);   // blue
     mdns_service_stop();
     if (reboot) { vTaskDelay(pdMS_TO_TICKS(200)); esp_restart(); }

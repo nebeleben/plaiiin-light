@@ -136,6 +136,7 @@ document is plain JSON; every field is optional and an absent field means
 
 `script` implies `js` mode and `image` implies `frame` mode; `mode` is only
 used when neither is given (e.g. `api` + `color` for a solid scene).
+Scenes survive reboots and OTA but are wiped by a full factory reset.
 
 **Power is not part of a scene.** Activating one leaves the lamp on or off,
 just as changing the effect does; on an off lamp the scene's content shows at

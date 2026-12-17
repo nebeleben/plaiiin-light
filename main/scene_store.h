@@ -22,6 +22,8 @@ esp_err_t scene_store_write(const char *name, const char *json, size_t len);
 // *out is malloc'd and NUL-terminated; caller frees. ESP_ERR_NOT_FOUND if absent.
 esp_err_t scene_store_read(const char *name, char **out, size_t *len_out);
 esp_err_t scene_store_delete(const char *name);
+// Deletes every stored scene (full factory reset).
+void      scene_store_erase_all(void);
 // Calls cb(name, arg) once per stored scene (unordered); cb may be NULL.
 // Returns the count, or -1 when out of memory (then cb was not called).
 int       scene_store_list(void (*cb)(const char *name, void *arg), void *arg);

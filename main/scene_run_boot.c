@@ -27,18 +27,16 @@
 
 static const char *TAG = "scene_run";
 
-#define RECORD_KEY "tl_run"
-
 void scene_run_record_save(const char *name, uint8_t cap)
 {
     char rec[8 + SCENE_MAX_NAME + 1];
     snprintf(rec, sizeof(rec), "%u %s", (unsigned)cap, name);
-    config_store_set_str(RECORD_KEY, rec);
+    config_store_set_str(CONFIG_KEY_TL_RUN, rec);
 }
 
 void scene_run_record_clear(void)
 {
-    const char *keys[] = { RECORD_KEY };
+    const char *keys[] = { CONFIG_KEY_TL_RUN };
     config_store_erase_keys(keys, 1);
 }
 
@@ -62,7 +60,7 @@ static tl_doc_t *load(const char *name)
 void scene_run_boot(void)
 {
     char rec[8 + SCENE_MAX_NAME + 1] = {0};
-    config_get_str_or(RECORD_KEY, rec, sizeof(rec), "");
+    config_get_str_or(CONFIG_KEY_TL_RUN, rec, sizeof(rec), "");
     char *sp = strchr(rec, ' ');
     if (!sp) return;   // no run was playing
     esp_reset_reason_t why_reset = esp_reset_reason();

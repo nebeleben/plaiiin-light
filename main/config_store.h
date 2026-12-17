@@ -176,6 +176,9 @@
 // (content = effect or image it put up). GET /api/state reports the name
 // until the mode or content changes (see scene_api_current).
 #define CONFIG_KEY_CUR_SCENE     "cur_scene"
+// The timed scene that is playing, as "<brightness cap> <name>", so it plays
+// on after a reboot (see scene_run_boot.c). Absent while none plays.
+#define CONFIG_KEY_TL_RUN        "tl_run"
 
 // PlanV3 Phase V2.5 — swarm mode (masterless lamp-to-lamp state propagation
 // over ESP-NOW, see swarm.{h,c}). One swarm per lamp: a client provisions a

@@ -137,3 +137,14 @@ int scene_store_list(void (*cb)(const char *name, void *arg), void *arg)
     free(names);
     return no_memory ? -1 : count;
 }
+
+static void erase_cb(const char *name, void *arg)
+{
+    (void)arg;
+    scene_store_delete(name);
+}
+
+void scene_store_erase_all(void)
+{
+    if (scene_store_list(erase_cb, NULL) < 0) ESP_LOGE(TAG, "scenes not erased: out of memory");
+}

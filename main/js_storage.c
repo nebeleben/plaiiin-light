@@ -268,6 +268,7 @@ esp_err_t js_storage_remove_bc(const char *name)
 
 esp_err_t js_storage_init(void)
 {
+    if (esp_spiffs_mounted(FS_LABEL)) return ESP_OK;
     esp_vfs_spiffs_conf_t conf = {
         .base_path = BASE_PATH,
         .partition_label = FS_LABEL,

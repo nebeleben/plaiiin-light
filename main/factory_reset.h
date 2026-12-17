@@ -9,7 +9,8 @@
  * `wifi`  — wipes WiFi STA credentials only. The device drops back to AP
  *           mode (or BLE if the BT policy allows) so the user can re-onboard
  *           on a different network.
- * `full`  — personal-data wipe: WiFi creds, the JS file that was last
+ * `full`  — personal-data wipe: WiFi creds, the drawn frame, saved images
+ *           and scenes, the JS file that was last
  *           selected for js mode, and the AI api key. Hardware config
  *           (lamp form/type, pins, pixel-group, orientation, button
  *           mappings) is KEPT so the device boots up still operational
