@@ -472,9 +472,9 @@ static int access_script_params(uint16_t conn, uint16_t attr,
             return BLE_ATT_ERR_UNLIKELY;
         }
         body[got] = 0;
-        js_api_apply_params(name, body, got);
+        esp_err_t err = js_api_apply_params(name, body, got);
         free(body);
-        return 0;
+        return err == ESP_OK ? 0 : BLE_ATT_ERR_UNLIKELY;
     }
     return BLE_ATT_ERR_REQ_NOT_SUPPORTED;
 }

@@ -317,36 +317,38 @@ int js_api_params_json(const char *name, char *buf, size_t cap)
 
 // Saves a params patch to the effect (its .bc, or NVS for a hardcoded one);
 // `live` also pushes it into the running effect and announces it to the swarm.
+// ESP_ERR_NOT_FINISHED: it could not be written (storage full), and nothing
+// changed, neither what is stored nor what plays.
 static esp_err_t apply_params(const char *name, const char *body, size_t len, bool live)
 {
     if (!name || !name[0]) return ESP_ERR_NOT_FOUND;
+    esp_err_t err = ESP_OK;
     const hardcoded_effect_t *hc_eff = hardcoded_effect_find(name);
     if (hc_eff) {
-        hc_eff->apply_params_json(body, len);
-        if (live) swarm_notify_params(name);   // tunes follow in the swarm
-        return ESP_OK;
+        if (hc_eff->apply_params_json(body, len) < 0) err = ESP_ERR_NOT_FINISHED;
+    } else {
+        void *bc = NULL; size_t bc_len = 0;
+        err = js_storage_read_bc(name, &bc, &bc_len);
+        if (err != ESP_OK) return err;
+        plbc_program_t *prog = (plbc_program_t *)calloc(1, sizeof(*prog));
+        if (!prog) { free(bc); return ESP_ERR_NO_MEM; }
+        err = plbc_load(bc, bc_len, prog, NULL, 0) == ESP_OK ? ESP_OK : ESP_ERR_INVALID_RESPONSE;
+        free(bc);
+        if (err == ESP_OK) {
+            plbc_apply_params_json(prog, body, len);
+            int n_bc = 0;
+            uint8_t *out_bc = serialize_program(prog, &n_bc);
+            if (!out_bc) err = ESP_ERR_NO_MEM;
+            else if (n_bc <= 0 || js_storage_write_bc(name, out_bc, (size_t)n_bc) != ESP_OK) err = ESP_ERR_NOT_FINISHED;
+            free(out_bc);
+        }
+        free(prog);
     }
-    void *bc = NULL; size_t bc_len = 0;
-    esp_err_t rerr = js_storage_read_bc(name, &bc, &bc_len);
-    if (rerr == ESP_ERR_NOT_FOUND) return ESP_ERR_NOT_FOUND;
-    if (rerr != ESP_OK) return ESP_FAIL;
-    plbc_program_t *prog = (plbc_program_t *)calloc(1, sizeof(*prog));
-    if (!prog) { free(bc); return ESP_FAIL; }
-    char perr[64] = {0};
-    if (plbc_load(bc, bc_len, prog, perr, sizeof(perr)) != ESP_OK) {
-        free(bc); free(prog); return ESP_FAIL;
-    }
-    free(bc);
-    plbc_apply_params_json(prog, body, len);
-    int n_bc = 0;
-    uint8_t *out_bc = serialize_program(prog, &n_bc);
-    if (!out_bc) { free(prog); return ESP_FAIL; }
-    if (n_bc > 0) js_storage_write_bc(name, out_bc, (size_t)n_bc);
-    free(out_bc);
-    free(prog);
-    if (!live) return ESP_OK;
-    /* Push live values into the running player if it's playing this script. */
-    js_player_apply_params_json(name, body, len);
+    if (err == ESP_ERR_NOT_FINISHED) ESP_LOGW(TAG, "tunes of '%s' not saved", name);
+    if (err != ESP_OK || !live) return err;
+    /* Into the running player if it's playing this script; a hardcoded
+     * effect reads its values every frame. */
+    if (!hc_eff) js_player_apply_params_live(name, body);
     swarm_notify_params(name);   // tunes follow in the swarm
     return ESP_OK;
 }
@@ -362,34 +364,17 @@ esp_err_t js_api_save_params(const char *name, const char *json)
     return apply_params(name, json, strlen(json), false);
 }
 
-// GET /api/js/<name>/params     -> {"items":[{"name":..,"min":..,...}]}
-static esp_err_t read_handler(httpd_req_t *req)
+// What an effect's tunes are now, as the answer to a GET or a PUT of them:
+// from the descriptor of a hardcoded effect, else from the stored .bc (any
+// script, not just the running one).
+static esp_err_t send_params(httpd_req_t *req, const char *name)
 {
-    if (pairing_http_check(req, PL_ROLE_USER) != ESP_OK) return ESP_FAIL;
-    char name[64];
-    bool is_params = false;
-    if (!split_uri(req->uri, name, sizeof(name), &is_params)) {
-        return send_err_json(req, 400, "missing name");
-    }
-    /* Phase 35 — hardcoded effects: serve params from the descriptor;
-     * source and .bc don't exist, return 404 with a clear message so the
-     * client can tell "missing" from "is a builtin". */
+    char buf[2048];
+    int n = 0;
     const hardcoded_effect_t *hc_eff = hardcoded_effect_find(name);
     if (hc_eff) {
-        if (is_params) {
-            char buf[2048];
-            int n = hc_eff->get_params_json(buf, sizeof(buf));
-            if (n <= 0) return send_err_json(req, 500, "params encode failed");
-            httpd_resp_set_type(req, "application/json");
-            httpd_resp_send(req, buf, n);
-            return ESP_OK;
-        }
-        return send_err_json(req, 404, "no source (hardcoded effect)");
-    }
-    if (is_params) {
-        /* Phase 23 — schema lives in the compiled .bc. Load it, emit JSON
-         * via PLBC. Works for any script in storage, not just the running
-         * one (the player keeps its own copy in memory). */
+        n = hc_eff->get_params_json(buf, sizeof(buf));
+    } else {
         void *bc = NULL; size_t bc_len = 0;
         esp_err_t err = js_storage_read_bc(name, &bc, &bc_len);
         if (err == ESP_ERR_NOT_FOUND) return send_err_json(req, 404, "not found");
@@ -402,14 +387,28 @@ static esp_err_t read_handler(httpd_req_t *req)
             return send_err_json(req, 500, perr[0] ? perr : "load failed");
         }
         free(bc);
-        char buf[2048];
-        int n = plbc_params_to_json(prog, buf, sizeof(buf));
+        n = plbc_params_to_json(prog, buf, sizeof(buf));
         free(prog);
-        if (n <= 0) return send_err_json(req, 500, "params encode failed");
-        httpd_resp_set_type(req, "application/json");
-        httpd_resp_send(req, buf, n);
-        return ESP_OK;
     }
+    if (n <= 0) return send_err_json(req, 500, "params encode failed");
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_send(req, buf, n);
+    return ESP_OK;
+}
+
+// GET /api/js/<name>/params     -> {"items":[{"name":..,"min":..,...}]}
+static esp_err_t read_handler(httpd_req_t *req)
+{
+    if (pairing_http_check(req, PL_ROLE_USER) != ESP_OK) return ESP_FAIL;
+    char name[64];
+    bool is_params = false;
+    if (!split_uri(req->uri, name, sizeof(name), &is_params)) {
+        return send_err_json(req, 400, "missing name");
+    }
+    if (is_params) return send_params(req, name);
+    /* Phase 35 — hardcoded effects have no source and no .bc: 404 with a
+     * clear message so the client can tell "missing" from "is a builtin". */
+    if (hardcoded_effect_find(name)) return send_err_json(req, 404, "no source (hardcoded effect)");
     /* Phase 23 — GET /api/js/<name>.bc returns the raw bytecode. We strip
      * the `.bc` suffix in split_uri's output if present here, but for the
      * regular .js case the name has no extension and we serve the source. */
@@ -529,62 +528,22 @@ static esp_err_t write_handler(httpd_req_t *req)
     esp_err_t err = receive_body(req, &body, &body_len);
     if (err != ESP_OK) return send_err_json(req, 400, "bad body");
 
-    /* Phase 35 — hardcoded-effect collision: PUT /api/js/<hc_name> is
-     * forbidden (409); PUT /api/js/<hc_name>/params is routed to the
-     * descriptor (and persisted to NVS by its generated apply helper).
-     * If the live runtime is playing this effect, it picks up the new
-     * values on its next render_frame because they live in a writable
-     * global the effect reads each frame. */
-    if (is_params) scene_run_user_change(SCENE_RUN_LOOK);
-    const hardcoded_effect_t *hc_eff = hardcoded_effect_find(name);
-    if (hc_eff) {
-        if (is_params) {
-            int applied = hc_eff->apply_params_json(body, body_len);
-            (void)applied;
-            swarm_notify_params(name);   // tunes follow in the swarm
-            char buf[2048];
-            int n = hc_eff->get_params_json(buf, sizeof(buf));
-            free(body);
-            if (n <= 0) return send_err_json(req, 500, "params encode failed");
-            httpd_resp_set_type(req, "application/json");
-            httpd_resp_send(req, buf, n);
-            return ESP_OK;
+    if (is_params) {
+        err = js_api_apply_params(name, body, body_len);
+        free(body);
+        switch (err) {
+        case ESP_OK:                   return send_params(req, name);
+        case ESP_ERR_NOT_FOUND:        return send_err_json(req, 404, "not found");
+        case ESP_ERR_NO_MEM:           return send_err_json(req, 500, "oom");
+        case ESP_ERR_INVALID_RESPONSE: return send_err_json(req, 500, "load failed");
+        case ESP_ERR_NOT_FINISHED:     return send_err_json(req, 500, "tunes not saved");
+        default:                       return send_err_json(req, 500, "read failed");
         }
+    }
+    /* Phase 35 — a hardcoded effect's name is taken. */
+    if (hardcoded_effect_find(name)) {
         free(body);
         return send_err_json(req, 409, "name reserved (hardcoded effect)");
-    }
-
-    if (is_params) {
-        /* Phase 23 — load .bc, apply JSON patch, re-serialize. */
-        void *bc = NULL; size_t bc_len = 0;
-        esp_err_t rerr = js_storage_read_bc(name, &bc, &bc_len);
-        if (rerr == ESP_ERR_NOT_FOUND) { free(body); return send_err_json(req, 404, "not found"); }
-        if (rerr != ESP_OK)            { free(body); return send_err_json(req, 500, "read failed"); }
-        plbc_program_t *prog = (plbc_program_t *)calloc(1, sizeof(*prog));
-        if (!prog) { free(bc); free(body); return send_err_json(req, 500, "oom"); }
-        char perr[64] = {0};
-        if (plbc_load(bc, bc_len, prog, perr, sizeof(perr)) != ESP_OK) {
-            free(bc); free(prog); free(body);
-            return send_err_json(req, 500, perr[0] ? perr : "load failed");
-        }
-        free(bc);
-        plbc_apply_params_json(prog, body, body_len);
-        int n_bc = 0;
-        uint8_t *out_bc = serialize_program(prog, &n_bc);
-        if (!out_bc) { free(prog); free(body); return send_err_json(req, 500, "oom"); }
-        if (n_bc > 0) js_storage_write_bc(name, out_bc, (size_t)n_bc);
-        free(out_bc);
-        /* Push live values into the running player if it's playing this script. */
-        js_player_apply_params_json(name, body, body_len);
-        free(body);
-        swarm_notify_params(name);   // tunes follow in the swarm
-        char buf[2048];
-        int n = plbc_params_to_json(prog, buf, sizeof(buf));
-        free(prog);
-        if (n <= 0) return send_err_json(req, 500, "params encode failed");
-        httpd_resp_set_type(req, "application/json");
-        httpd_resp_send(req, buf, n);
-        return ESP_OK;
     }
 
     char errbuf[160] = {0};
@@ -1031,8 +990,7 @@ void js_api_params_live(const char *name, const char *json)
         if (hc->apply_params_live) hc->apply_params_live(json, strlen(json));
         return;
     }
-    const char *playing = js_player_current_name();
-    if (playing && strcmp(playing, name) == 0) js_player_apply_params_live(json);
+    js_player_apply_params_live(name, json);
 }
 
 bool js_api_param_is_switch(const char *name, const char *param)

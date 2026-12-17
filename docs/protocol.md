@@ -567,6 +567,14 @@ truncated HMAC.
   named script is not restarted.
 - **Coalescing:** an origin coalesces local changes and broadcasts at
   most once per ~100 ms (≤10 Hz) rather than one packet per change.
+- **Changes at the same moment:** snapshots of two members that were changed
+  within ~0.1 s of each other cross on the air. A snapshot that arrives within
+  100 ms (a relayed one: 350 ms) of another member's change, or of the
+  receiver's own, crossed it. Then, for each of effect/mode, color, brightness
+  and on/off: the change made on the lamp with the higher MAC address counts,
+  and a value that is only the one from before the other change doesn't count
+  at all. A lamp whose own change crossed another sends its state once more
+  afterwards. Until firmware 2.9.0 the two lamps swapped their states instead.
 - **Replay/de-dupe:** a receiver tracks the last-seen `seq` per origin
   MAC (up to 16 origins, LRU-evicted) and accepts a packet only if `seq`
   is strictly greater than the last one accepted from that origin; an

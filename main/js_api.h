@@ -105,5 +105,7 @@ int js_api_params_json(const char *name, char *buf, size_t cap);
 
 /** Apply a partial params patch ({"name":value,...}) to a named effect:
  *  persists to storage (for .bc scripts) and pushes the values live if it's
- *  the running effect. Returns ESP_OK, ESP_ERR_NOT_FOUND, or ESP_FAIL. */
+ *  the running effect. ESP_ERR_NOT_FOUND: no such effect;
+ *  ESP_ERR_NOT_FINISHED: it could not be saved (storage full) and nothing
+ *  changed; any other error: the effect could not be read. */
 esp_err_t js_api_apply_params(const char *name, const char *body, size_t len);

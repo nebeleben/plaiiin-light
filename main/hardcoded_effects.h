@@ -63,8 +63,9 @@ struct hardcoded_effect_s {
      * written, or 0 on error. */
     int (*get_params_json)(char *out, size_t max_len);
 
-    /* Parse a partial JSON {"name":value,...} and apply to live params.
-     * Returns number of params successfully updated. */
+    /* Parse a partial JSON {"name":value,...}, apply to live params and save
+     * them all to NVS. Returns number of params successfully updated, or -1
+     * when they could not be saved (then nothing changed). */
     int (*apply_params_json)(const char *json, size_t len);
 
     /* Same, without saving to NVS (a timed scene's tunes). */

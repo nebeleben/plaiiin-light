@@ -405,3 +405,53 @@ def test_two_members_started_within_a_moment_both_start(swarm, stored):
             if sel["playing"] not in (first, second) or sel["current"] != sel["playing"] or not s["fps"]:
                 wrong.append((i, delay, l.base, (first, second), sel, s["fps"]))
     assert not wrong, wrong
+
+
+def test_two_members_changed_at_the_same_moment_end_alike(swarm, stored):
+    """Two different changes within about 0.1 s, one on each lamp: both had sent
+    their own before they heard the other's, and then each took the other's, for
+    good (about 1 time in 5). Which of the two counts is up to the lamps, but it
+    has to be the same one on both."""
+    both = set(_names(swarm[1]))
+    first, second = [e["name"] for e in swarm[0].get("/api/js").json()["effects"]
+                     if e["source"] == "script" and e["name"] in both
+                     and e["name"] != "noop" and not e["name"].startswith("zz-test")][:2]
+    changes = [
+        ("/api/play", {"file": first}, {"file": second}, lambda s: s["current"]),
+        ("/api/color", {"color": [200, 10, 10]}, {"color": [10, 10, 200]}, lambda s: s["color"]),
+        ("/api/brightness", {"brightness": 90}, {"brightness": 140}, lambda s: s["brightness"]),
+    ]
+    _both_play(swarm, "noop")
+    before = _state(swarm[0])
+    apart = []
+    try:
+        for i in range(72):
+            path, one, two, seen = changes[i % 3]
+            delay = (0, 0.02, 0.04, 0.07)[i // 3 % 4]
+            if path == "/api/play":
+                _both_play(swarm, "noop")
+            else:
+                swarm[0].post(path, json={"color": [90, 90, 90], "brightness": 60})
+            time.sleep(0.9)
+            answers = []
+
+            def change(l, body, after):
+                time.sleep(after)
+                answers.append(l.post(path, json=body).status_code)
+
+            order = (swarm[0], swarm[1]) if i // 12 % 2 else (swarm[1], swarm[0])
+            threads = [threading.Thread(target=change, args=a) for a in ((order[0], one, 0), (order[1], two, delay))]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+            assert answers == [200, 200]
+            time.sleep(1.6)
+            shown = [seen(_state(l)) for l in swarm]
+            if shown[0] != shown[1] or shown[0] not in (*one.values(), *two.values()):
+                apart.append((path, delay, shown))
+    finally:
+        swarm[0].post("/api/color", json={"color": before["color"]})
+        swarm[0].post("/api/brightness", json={"brightness": before["brightness"]})
+        time.sleep(1)
+    assert not apart, (f"{len(apart)} of 72", apart)

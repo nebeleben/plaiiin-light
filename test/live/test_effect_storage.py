@@ -5,11 +5,12 @@ An effect is two files on the lamp: its source and the code compiled from it.
 An upload must leave either the whole new effect or exactly what was there
 before.
 
-The last test fills the lamp's storage until uploads fail. It writes a few
-hundred KB to the flash and takes some minutes (a failing write can take over
-ten seconds), so it runs only with FILL_STORAGE=1.
+The two tests of failed writes fill the lamp's storage. They write a few
+hundred KB to the flash and take some minutes (a failing write can take over
+ten seconds), so they run only with FILL_STORAGE=1.
 """
 import os
+import time
 
 import pytest
 import requests
@@ -234,3 +235,67 @@ def test_a_failed_upload_changes_nothing(lamp, clean):
         if name.startswith("zz-test-"):
             _delete(lamp, name)
     assert _used(lamp) == used_at_start, "all the space came back"
+
+
+def _tunes(lamp, name):
+    r = requests.get(f"{lamp.base}/api/js/{name}/params", headers=_auth(lamp), timeout=T)
+    return {t["name"]: t["value"] for t in r.json()["items"]}
+
+
+def _tune(lamp, name, **values):
+    return requests.put(f"{lamp.base}/api/js/{name}/params", json=values, headers=_auth(lamp), timeout=T)
+
+
+def test_a_failed_tune_change_changes_nothing(lamp, clean):
+    """A tune change rewrites the effect's compiled code, which needs room for a
+    second copy of it. Without that room it was answered with 200 and the value
+    was gone again after the effect's next start."""
+    if os.environ.get("FILL_STORAGE") != "1":
+        pytest.skip("set FILL_STORAGE=1 to run (fills the lamp's storage, takes minutes)")
+    assert _put(lamp, KEEP, _source(3000, "a")).status_code == 200
+    assert _tune(lamp, KEEP, wavelength=17).status_code == 200
+    count = 0
+    for size in (40000, 12000, 3000, 900):       # to the last bit of room
+        while _put(lamp, f"{FILL}{count}", _source(size, "x")).status_code == 200:
+            count += 1
+    held, refused, wrong = 17, 0, []
+    for value in range(20, 44):
+        r = _tune(lamp, KEEP, wavelength=value)
+        now = _tunes(lamp, KEEP)["wavelength"]
+        if r.status_code == 200:
+            held = value
+        else:
+            refused += 1
+            assert (r.status_code, r.json()["message"]) == (500, "tunes not saved")
+        if now != held:
+            wrong.append((value, r.status_code, now, held))
+            held = now
+    assert not wrong, wrong
+    assert refused, "the storage never got full"
+    for name in _names(lamp):
+        if name.startswith(FILL):
+            _delete(lamp, name)
+    assert _tune(lamp, KEEP, wavelength=50).status_code == 200, "works again with room"
+    assert _tunes(lamp, KEEP)["wavelength"] == 50
+
+
+def test_the_tunes_of_a_hardcoded_effect_survive_its_start(lamp):
+    """Their saved form was read back wrong: every value became its minimum."""
+    before = {k: lamp.get(p).json() for k, p in (("play", "/api/play/current"), ("state", "/api/state"))}
+    tunes = {n: _tunes(lamp, n) for n in ("carousel", "fire")}
+    other = next(n for n in _names(lamp) if n not in tunes)
+    try:
+        lamp.post("/api/power", json={"on": True})
+        for name, values in (("carousel", {"dwell": 12, "fade": 2}), ("fire", {"speed": 6, "cooling": 2})):
+            assert _tune(lamp, name, **values).status_code == 200
+            for play in (name, other, name):
+                assert lamp.post("/api/play", json={"file": play}).status_code == 200
+                time.sleep(0.5)
+            now = _tunes(lamp, name)
+            assert {k: now[k] for k in values} == values
+    finally:
+        for name, values in tunes.items():
+            _tune(lamp, name, **values)
+        lamp.post("/api/play", json={"file": before["play"]["current"]})
+        lamp.post("/api/mode", json={"mode": before["state"]["mode"]})
+        lamp.post("/api/power", json={"on": before["state"]["on"]})

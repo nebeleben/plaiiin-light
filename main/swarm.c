@@ -1,4 +1,5 @@
 #include "swarm.h"
+#include "swarm_order.h"
 #include "swarm_radio.h"
 #include "light_api.h"
 #include "js_api.h"
@@ -87,6 +88,9 @@ void light_api_get_persistent_mode(char *out, size_t out_len);
 // on kind 3, at the origin's start time. A snapshot or tunes still pending
 // from a change made just before the start go out ahead of both.
 //
+// Two members changed at the same moment send snapshots that cross. Every
+// member then settles on one of the two, part by part: see swarm_order.h.
+//
 // NOTE the HMAC-covered region INCLUDES the hop byte (offset 23) — a
 // relayer that flips hop 0->1 therefore MUST recompute the tag over the
 // mutated bytes with the shared swarm key (it has the key, being a member);
@@ -146,6 +150,7 @@ typedef struct {
     uint8_t data[SW_MAX_PACKET_LEN];
     uint8_t len;
     uint8_t mac[6];   // ESP-NOW sender (radio hop, not necessarily the packet's origin)
+    int64_t at_ms;    // when it arrived: the worker may get to it later
 } swarm_rx_item_t;
 
 // Parsed+validated snapshot.
@@ -232,6 +237,11 @@ static volatile uint32_t s_drop_replay = 0;
 static volatile uint32_t s_relayed = 0;
 static volatile uint32_t s_applied = 0;
 static volatile uint32_t s_rx_queue_full = 0;   // internal-only; not part of the public 4-counter API
+
+// Whose change counts when two members are changed at the same moment, for
+// each part of the snapshot (see swarm_order.h). Worker task only.
+enum { PART_CONTENT, PART_COLOR, PART_BRIGHTNESS, PART_POWER, PARTS };
+static swarm_order_t s_order[PARTS];
 
 static swarm_dedupe_entry_t s_dedupe[SW_DEDUPE_SIZE];
 static uint32_t s_dedupe_clock = 0;   // logical LRU clock, worker-task-only
@@ -579,6 +589,7 @@ static void swarm_radio_recv_cb(const uint8_t *mac, const uint8_t *data, size_t 
 {
     if (!s_member || !s_enabled || len == 0 || len > SW_MAX_PACKET_LEN) return;
     swarm_rx_item_t item;
+    item.at_ms = esp_timer_get_time() / 1000;
     memcpy(item.data, data, len);
     item.len = (uint8_t)len;
     if (mac) memcpy(item.mac, mac, 6);
@@ -586,6 +597,44 @@ static void swarm_radio_recv_cb(const uint8_t *mac, const uint8_t *data, size_t 
     // This runs in the esp_now driver's callback context, not an ISR, but it
     // must never block — drop-on-full per the plan's pin.
     if (!queue_put(&item)) s_rx_queue_full++;
+}
+
+// The value of one part of a snapshot, as text. False: it says nothing about
+// that part (mode 2: no effect and no mode).
+static bool order_value(const swarm_snapshot_t *pkt, int part, char out[SWARM_ORDER_CAP])
+{
+    switch (part) {
+    case PART_CONTENT:
+        snprintf(out, SWARM_ORDER_CAP, "%c%s", '0' + pkt->mode % 10, pkt->mode == 1 ? pkt->name : "");
+        return pkt->mode != 2;
+    case PART_COLOR:      snprintf(out, SWARM_ORDER_CAP, "%02x%02x%02x", pkt->r, pkt->g, pkt->b); return true;
+    case PART_BRIGHTNESS: snprintf(out, SWARM_ORDER_CAP, "%u", (unsigned)pkt->brightness); return true;
+    default:              snprintf(out, SWARM_ORDER_CAP, "%d", pkt->on); return true;
+    }
+}
+
+static void announce_state(void);
+
+// A snapshot that crossed a change of our own, or another member's: the parts
+// where that change counts are set to what this lamp shows already, so that
+// applying the packet leaves them alone. A change of ours that crossed is
+// announced again, whichever counts: a member on older firmware took the one
+// it heard last.
+static void order_heard(swarm_snapshot_t *pkt, int64_t at_ms)
+{
+    bool again = false;
+    char value[SWARM_ORDER_CAP];
+    for (int part = 0; part < PARTS; part++) {
+        if (!order_value(pkt, part, value)) continue;
+        swarm_order_result_t res = swarm_order_heard(&s_order[part], s_own_mac, pkt->origin, pkt->hop > 0, value, at_ms);
+        if (res == SWARM_ORDER_FOLLOW_CROSSED || res == SWARM_ORDER_KEEP_OURS) again = true;
+        if (res != SWARM_ORDER_KEEP && res != SWARM_ORDER_KEEP_OURS) continue;
+        if (part == PART_CONTENT) pkt->mode = 2;
+        else if (part == PART_COLOR) js_player_get_base_color(&pkt->r, &pkt->g, &pkt->b);
+        else if (part == PART_BRIGHTNESS) pkt->brightness = led_control_get_brightness();
+        else pkt->on = led_control_is_on();
+    }
+    if (again) announce_state();
 }
 
 static void swarm_relay(const swarm_rx_item_t *item, size_t hdr_len)
@@ -821,7 +870,8 @@ static void swarm_apply_params(const char *effect, const uint8_t *p, size_t len)
     cJSON_Delete(obj);
     if (!json) return;
     s_applying = true;
-    (void)js_api_apply_params(effect, json, strlen(json));   // not found here: ignored
+    // Not found here: ignored. Not saved (storage full): followed all the same.
+    if (js_api_apply_params(effect, json, strlen(json)) == ESP_ERR_NOT_FINISHED) js_api_params_live(effect, json);
     s_applying = false;
     free(json);
 }
@@ -917,6 +967,7 @@ static void swarm_handle_rx(const swarm_rx_item_t *item)
     }
     s_late_left = 0;   // a peer has spoken since: no late copy of ours
 
+    order_heard(&pkt, item->at_ms);
     swarm_apply(&pkt);
     s_applied++;
 
@@ -965,6 +1016,13 @@ static void swarm_broadcast_snapshot(void)
         config_get_str_or(CONFIG_KEY_CURRENT_JS, selected, sizeof(selected), "");
         name = selected;
     }
+
+    swarm_snapshot_t sent = { .on = on, .r = r, .g = g, .b = b, .brightness = brightness, .mode = mode_bit };
+    snprintf(sent.name, sizeof(sent.name), "%.*s", SW_MAX_NAME_LEN, name ? name : "");
+    char value[SWARM_ORDER_CAP];
+    for (int part = 0; part < PARTS; part++)
+        if (order_value(&sent, part, value))
+            swarm_order_sent(&s_order[part], s_own_mac, value, esp_timer_get_time() / 1000);
 
     uint32_t seq = swarm_next_seq();
     uint8_t buf[SW_MAX_PACKET_LEN];
@@ -1024,6 +1082,7 @@ static void worker_end(void)
     s_tx_run_end_only = false;
 #endif
     s_late_left = 0;
+    memset(s_order, 0, sizeof(s_order));
     vQueueDelete(s_rx_queue);
     s_rx_queue = NULL;
     s_worker_task_handle = NULL;
@@ -1345,6 +1404,12 @@ void swarm_notify_state(void)
 {
     if (!s_member || !s_enabled) return;
     if (applying_here()) return;
+    announce_state();
+}
+
+// A snapshot goes out in 0.1 s or a little more.
+static void announce_state(void)
+{
     if (!s_tx_pending) {
         s_tx_pending_since_ms = now_ms();
     }

@@ -456,13 +456,17 @@ bool js_player_clock_ms(uint32_t *ms)
 }
 #endif
 
-void js_player_apply_params_live(const char *json)
+void js_player_apply_params_live(const char *name, const char *json)
 {
-    if (!json) return;
+    if (!name || !json) return;
+    /* Only into the program loaded from that effect. While another effect is
+     * being started, s_current_name is already the new one and the program
+     * still the old one: tune values for the new effect, arriving then from
+     * a swarm member, went into the old program wherever a tune name matched. */
     xSemaphoreTake(s_lock, portMAX_DELAY);
     if (s_active_prog) {
-        plbc_apply_params_json(s_active_prog, json, strlen(json));
-    } else if (s_running) {   /* still loading: applied right after the load */
+        if (strcmp(s_active_name, name) == 0) plbc_apply_params_json(s_active_prog, json, strlen(json));
+    } else if (s_running && strcmp(s_current_name, name) == 0) {   /* still loading: applied right after the load */
         free(s_pending_params);
         s_pending_params = strdup(json);
     }
@@ -506,32 +510,6 @@ void js_player_set_current_name(const char *name)
 {
     if (!name) { s_current_name[0] = 0; return; }
     snprintf(s_current_name, sizeof(s_current_name), "%s", name);
-}
-
-int js_player_apply_params_json(const char *name, const char *json, size_t len)
-{
-    if (!name || !json) return 0;
-    /* Only into the program loaded from that effect. While another effect is
-     * being started, s_current_name is already the new one and the program
-     * still the old one: tune values for the new effect, arriving then from
-     * a swarm member, went into the old program wherever a tune name matched,
-     * and the old program was written into the new effect's file. */
-    uint8_t *buf = NULL;
-    int n = 0, updated = 0;
-    xSemaphoreTake(s_lock, portMAX_DELAY);
-    if (s_active_prog && strcmp(s_active_name, name) == 0) {
-        updated = plbc_apply_params_json(s_active_prog, json, len);
-        /* Copied out under the lock: the task frees the program when it ends. */
-        if (updated > 0 && (buf = (uint8_t *)malloc(8192)) != NULL) {
-            n = plbc_serialize(s_active_prog, buf, 8192);
-        }
-    }
-    xSemaphoreGive(s_lock);
-    /* Persisted outside the lock, so the render loop doesn't wait for the
-     * flash write. */
-    if (n > 0) js_storage_write_bc(name, buf, (size_t)n);
-    free(buf);
-    return updated;
 }
 
 int js_player_dump_params_json(char *out, size_t max_len)

@@ -53,8 +53,9 @@ if(LAMPOS_GEN_OUT OR LAMPOS_GEN_ERR)
     message(STATUS "gen_hardcoded.py: ${LAMPOS_GEN_OUT}${LAMPOS_GEN_ERR}")
 endif()
 
-# Re-run the generator if any handwritten effect source changes — without
+# Re-run the generator if it or any handwritten effect source changes — without
 # this, editing fire.c wouldn't refresh the params header / registry.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${LAMPOS_GEN_PY}")
 foreach(src IN LISTS LAMPOS_HC_FORM_SRCS LAMPOS_HC_ALL_SRCS)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${src}")
 endforeach()
@@ -130,6 +131,7 @@ idf_component_register(
         "hardcoded_runtime.c"
         "swarm_radio.c"
         "swarm.c"
+        "swarm_order.c"
         ${LAMPOS_HC_ALL_SRCS}
         ${LAMPOS_HC_FORM_SRCS}
         ${LAMPOS_GEN_SRCS}

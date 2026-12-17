@@ -282,7 +282,11 @@ static int apply_scene(const cJSON *doc, uint8_t cap, bool want_on, const char *
         // 2. Params onto the now-running script (partial object is fine).
         if (cJSON_IsObject(params) && cJSON_GetArraySize(params) > 0) {
             char *pj = cJSON_PrintUnformatted(params);
-            if (pj) { (void)js_api_apply_params(script->valuestring, pj, strlen(pj)); free(pj); }
+            // Storage full: the scene still shows as it should, its tunes just
+            // don't last beyond it.
+            if (pj && js_api_apply_params(script->valuestring, pj, strlen(pj)) == ESP_ERR_NOT_FINISHED)
+                js_api_params_live(script->valuestring, pj);
+            free(pj);
         }
     } else if (cJSON_IsString(image) && image->valuestring[0]) {
         int st = show_image(image->valuestring, why);
