@@ -122,9 +122,11 @@ static void write_unlock(void) { if (s_write_lock) xSemaphoreGive(s_write_lock);
  * start of that effect from the HTTP task at that moment was answered "script
  * not found" or "play failed".
  *
- * s_place_lock is held for the exchange and by everything in this file that
- * reads, lists or removes an effect, for as long as it has the file or the
- * directory open: a reader sees the old file or the new one, whole. It is
+ * s_place_lock is held for the exchange and by everything that reads, lists
+ * or removes a file here (effects in this file; scenes, the drawn frame and
+ * images in their stores, through js_storage_files_lock()), for as long as it
+ * has the file or the directory open: a reader sees the old file or the new
+ * one, whole. It is
  * recursive (the exchange of an effect holds it over both files) and is never
  * held while waiting for s_write_lock; a write takes s_write_lock first and
  * this one only for the exchange, which is short next to the write itself. */
@@ -132,6 +134,9 @@ static SemaphoreHandle_t s_place_lock;
 
 static void place_lock(void)   { if (s_place_lock) xSemaphoreTakeRecursive(s_place_lock, portMAX_DELAY); }
 static void place_unlock(void) { if (s_place_lock) xSemaphoreGiveRecursive(s_place_lock); }
+
+void js_storage_files_lock(void)   { place_lock(); }
+void js_storage_files_unlock(void) { place_unlock(); }
 
 /* Both parts into the temporary file, one after the other, or no temporary
  * file. b may be NULL. open/write/close and not fopen/fwrite/fclose: stdio

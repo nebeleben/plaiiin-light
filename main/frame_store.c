@@ -27,9 +27,9 @@ esp_err_t frame_store_save(int w, int h, const uint8_t *rgb, size_t len)
     return ESP_OK;
 }
 
-esp_err_t frame_store_load(int w, int h, uint8_t **out, size_t *out_len)
+// Under js_storage_files_lock().
+static esp_err_t load_locked(int w, int h, uint8_t **out, size_t *out_len)
 {
-    if (w <= 0 || h <= 0 || !out || !out_len) return ESP_ERR_INVALID_ARG;
     FILE *f = fopen(FRAME_PATH, "rb");
     if (!f) return ESP_ERR_NOT_FOUND;
     uint8_t hdr[8];
@@ -56,6 +56,15 @@ esp_err_t frame_store_load(int w, int h, uint8_t **out, size_t *out_len)
     return ESP_OK;
 }
 
+esp_err_t frame_store_load(int w, int h, uint8_t **out, size_t *out_len)
+{
+    if (w <= 0 || h <= 0 || !out || !out_len) return ESP_ERR_INVALID_ARG;
+    js_storage_files_lock();
+    esp_err_t err = load_locked(w, h, out, out_len);
+    js_storage_files_unlock();
+    return err;
+}
+
 bool frame_store_exists(int w, int h)
 {
     uint8_t *buf = NULL; size_t len = 0;
@@ -69,7 +78,9 @@ void frame_store_erase(void)
     // remove() on an unmounted VFS (no /storage SPIFFS attached yet) just
     // returns an error harmlessly — nothing to clean up in that case, the
     // caller doesn't need to check.
+    js_storage_files_lock();
     remove(FRAME_PATH);
+    js_storage_files_unlock();
 }
 
 esp_err_t frame_store_display(void)

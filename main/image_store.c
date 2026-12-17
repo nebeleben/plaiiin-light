@@ -1,4 +1,5 @@
 #include "image_store.h"
+#include "frame_store.h"
 #include "led_control.h"
 
 #include "esp_log.h"
@@ -11,7 +12,6 @@
 
 static const char *TAG = "image_store";
 static const char MAGIC[4] = {'P', 'L', 'F', 'R'};
-static const char *FRAME_PATH = "/storage/frame.bin";
 
 /* Slot number (1..IMAGE_STORE_MAX) for a well-formed "img-NNN" name, else -1.
  * Strict: exactly 7 chars, three digits — this is also the path-traversal
@@ -36,6 +36,14 @@ static void label_path(int slot, char *out, size_t cap)
     snprintf(out, cap, "/storage/img-%03d.lbl", slot);
 }
 
+static bool remove_file(const char *path)
+{
+    js_storage_files_lock();
+    bool gone = remove(path) == 0;
+    js_storage_files_unlock();
+    return gone;
+}
+
 /* A label is 1..IMAGE_STORE_LABEL_MAX bytes with no control characters
  * (UTF-8 above 0x7F passes through). */
 static bool label_ok(const char *label)
@@ -52,7 +60,7 @@ static esp_err_t write_label(int slot, const char *label)
 {
     char path[32];
     label_path(slot, path, sizeof(path));
-    if (!label || !*label) { remove(path); return ESP_OK; }
+    if (!label || !*label) { remove_file(path); return ESP_OK; }
     SCENE_RUN_COUNT_FILE_WRITE();
     // Whole or not at all: a write that fails leaves the stored label as it was.
     return js_storage_put_file(path, label, strlen(label), NULL, 0) == ESP_OK ? ESP_OK : ESP_FAIL;
@@ -63,10 +71,11 @@ static void read_label(int slot, char *out, size_t cap)
     out[0] = '\0';
     char path[32];
     label_path(slot, path, sizeof(path));
+    js_storage_files_lock();
     FILE *f = fopen(path, "rb");
-    if (!f) return;
-    size_t n = fread(out, 1, cap - 1, f);
-    fclose(f);
+    size_t n = f ? fread(out, 1, cap - 1, f) : 0;
+    if (f) fclose(f);
+    js_storage_files_unlock();
     out[n] = '\0';
 }
 
@@ -76,12 +85,13 @@ static esp_err_t slot_header(int slot, int *w, int *h)
 {
     char path[32];
     slot_path(slot, path, sizeof(path));
-    FILE *f = fopen(path, "rb");
-    if (!f) return ESP_ERR_NOT_FOUND;
     uint8_t hdr[8];
-    bool ok = fread(hdr, 1, sizeof(hdr), f) == sizeof(hdr)
+    js_storage_files_lock();
+    FILE *f = fopen(path, "rb");
+    bool ok = f && fread(hdr, 1, sizeof(hdr), f) == sizeof(hdr)
            && memcmp(hdr, MAGIC, 4) == 0;
-    fclose(f);
+    if (f) fclose(f);
+    js_storage_files_unlock();
     if (!ok) return ESP_ERR_NOT_FOUND;
     *w = hdr[4] | (hdr[5] << 8);
     *h = hdr[6] | (hdr[7] << 8);
@@ -93,49 +103,38 @@ esp_err_t image_store_save_current(const char *label, char *out_name, size_t out
     if (!out_name || out_cap < IMAGE_STORE_NAME_CAP) return ESP_ERR_INVALID_ARG;
     if (label && *label && !label_ok(label)) return ESP_ERR_INVALID_ARG;
 
-    /* Validate the source frame the same way frame_store_load does: magic +
-     * geometry matches the current logical grid. Copy the whole file raw. */
-    int lw = led_control_get_logical_w();
-    int lh = led_control_get_logical_h();
-    FILE *src = fopen(FRAME_PATH, "rb");
-    if (!src) return ESP_ERR_NOT_FOUND;
-    uint8_t hdr[8];
-    if (fread(hdr, 1, sizeof(hdr), src) != sizeof(hdr)
-        || memcmp(hdr, MAGIC, 4) != 0) {
-        fclose(src);
-        return ESP_ERR_NOT_FOUND;
-    }
-    int fw = hdr[4] | (hdr[5] << 8);
-    int fh = hdr[6] | (hdr[7] << 8);
-    if (fw != lw || fh != lh) { fclose(src); return ESP_ERR_NOT_FOUND; }
+    /* The frame as frame_store_load() gives it: only one that fits the current
+     * logical grid, and in memory (at most 1024 pixels), so the image can be
+     * stored whole or not at all. */
+    int w = led_control_get_logical_w();
+    int h = led_control_get_logical_h();
+    uint8_t *rgb = NULL;
+    size_t len = 0;
+    esp_err_t err = frame_store_load(w, h, &rgb, &len);
+    if (err == ESP_ERR_NO_MEM) return ESP_FAIL;   /* ESP_ERR_NO_MEM means: all slots taken */
+    if (err != ESP_OK) return ESP_ERR_NOT_FOUND;
 
     int slot = -1;
     for (int s = 1; s <= IMAGE_STORE_MAX; s++) {
-        int w, h;
-        if (slot_header(s, &w, &h) != ESP_OK) { slot = s; break; }
+        int sw, sh;
+        if (slot_header(s, &sw, &sh) != ESP_OK) { slot = s; break; }
     }
-    if (slot < 0) { fclose(src); return ESP_ERR_NO_MEM; }
+    if (slot < 0) { free(rgb); return ESP_ERR_NO_MEM; }
 
-    /* The pixels into memory (at most 1024 of them), so the image can be
-     * stored whole or not at all. */
-    size_t len = (size_t)(fw * fh * 3);
-    uint8_t *rgb = malloc(len);
-    if (!rgb) { fclose(src); return ESP_FAIL; }
-    bool ok = fread(rgb, 1, len, src) == len;
-    fclose(src);
-    if (!ok) { free(rgb); return ESP_ERR_NOT_FOUND; }
-
+    uint8_t hdr[8] = {MAGIC[0], MAGIC[1], MAGIC[2], MAGIC[3],
+                      (uint8_t)(w & 0xFF), (uint8_t)((w >> 8) & 0xFF),
+                      (uint8_t)(h & 0xFF), (uint8_t)((h >> 8) & 0xFF)};
     char path[32];
     slot_path(slot, path, sizeof(path));
     SCENE_RUN_COUNT_FILE_WRITE();
-    esp_err_t err = js_storage_put_file(path, hdr, sizeof(hdr), rgb, len);
+    err = js_storage_put_file(path, hdr, sizeof(hdr), rgb, len);
     free(rgb);
     if (err != ESP_OK) return ESP_FAIL;
     /* Also clears a stale label left by an image deleted on older firmware. */
-    if (write_label(slot, label) != ESP_OK) { remove(path); return ESP_FAIL; }
+    if (write_label(slot, label) != ESP_OK) { remove_file(path); return ESP_FAIL; }
 
     snprintf(out_name, out_cap, "img-%03d", slot);
-    ESP_LOGI(TAG, "Saved %dx%d frame as %s", fw, fh, out_name);
+    ESP_LOGI(TAG, "Saved %dx%d frame as %s", w, h, out_name);
     return ESP_OK;
 }
 
@@ -155,14 +154,10 @@ int image_store_list(image_store_entry_t *out, int max)
     return count;
 }
 
-esp_err_t image_store_load(const char *name, int *out_w, int *out_h,
-                           uint8_t **out, size_t *out_len)
+/* Under js_storage_files_lock(). */
+static esp_err_t load_locked(const char *path, int *out_w, int *out_h,
+                             uint8_t **out, size_t *out_len)
 {
-    if (!out_w || !out_h || !out || !out_len) return ESP_ERR_INVALID_ARG;
-    int slot = slot_from_name(name);
-    if (slot < 0) return ESP_ERR_NOT_FOUND;
-    char path[32];
-    slot_path(slot, path, sizeof(path));
     FILE *f = fopen(path, "rb");
     if (!f) return ESP_ERR_NOT_FOUND;
     uint8_t hdr[8];
@@ -188,13 +183,27 @@ esp_err_t image_store_load(const char *name, int *out_w, int *out_h,
     return ESP_OK;
 }
 
+esp_err_t image_store_load(const char *name, int *out_w, int *out_h,
+                           uint8_t **out, size_t *out_len)
+{
+    if (!out_w || !out_h || !out || !out_len) return ESP_ERR_INVALID_ARG;
+    int slot = slot_from_name(name);
+    if (slot < 0) return ESP_ERR_NOT_FOUND;
+    char path[32];
+    slot_path(slot, path, sizeof(path));
+    js_storage_files_lock();
+    esp_err_t err = load_locked(path, out_w, out_h, out, out_len);
+    js_storage_files_unlock();
+    return err;
+}
+
 esp_err_t image_store_delete(const char *name)
 {
     int slot = slot_from_name(name);
     if (slot < 0) return ESP_ERR_INVALID_ARG;
     char path[32];
     slot_path(slot, path, sizeof(path));
-    if (remove(path) != 0) return ESP_ERR_NOT_FOUND;
+    if (!remove_file(path)) return ESP_ERR_NOT_FOUND;
     write_label(slot, NULL);
     return ESP_OK;
 }
@@ -214,7 +223,7 @@ void image_store_erase_all(void)
     for (int s = 1; s <= IMAGE_STORE_MAX; s++) {
         char path[32];
         slot_path(s, path, sizeof(path));
-        remove(path);
+        remove_file(path);
         write_label(s, NULL);
     }
 }

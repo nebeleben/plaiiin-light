@@ -587,7 +587,7 @@ int scene_api_activate_next(char *out, size_t cap, const char **why)
     // ~1 KB: on the heap, callers may run on small task stacks.
     name_list_t l = { .names = malloc(SCENE_MAX_COUNT * sizeof(*l.names)), .n = 0 };
     if (!l.names) { *why = "out of memory"; return 500; }
-    scene_store_list(collect_cb, &l);
+    if (scene_store_list(collect_cb, &l) < 0) { free(l.names); *why = "out of memory"; return 500; }
 
     char current[SCENE_MAX_NAME + 1] = {0};
     bool has_current = scene_api_current(current, sizeof(current));
@@ -645,7 +645,7 @@ static esp_err_t scenes_list_handler(httpd_req_t *req)
     httpd_resp_set_type(req, "application/json");
     list_ctx_t ctx = { .req = req, .first = true, .failed = false };
     if (httpd_resp_send_chunk(req, "{\"scenes\":[", HTTPD_RESP_USE_STRLEN) != ESP_OK) return ESP_FAIL;
-    scene_store_list(list_cb, &ctx);
+    if (scene_store_list(list_cb, &ctx) < 0) ctx.failed = true;
     if (ctx.failed) return ESP_FAIL;   // the connection is closed; a half list must not look complete
     if (httpd_resp_send_chunk(req, "]}", HTTPD_RESP_USE_STRLEN) != ESP_OK) return ESP_FAIL;
     return httpd_resp_send_chunk(req, NULL, 0);

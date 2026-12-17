@@ -45,6 +45,16 @@ esp_err_t js_storage_remove(const char *name);
 esp_err_t js_storage_put_file(const char *path, const void *head, size_t head_len,
                               const void *body, size_t body_len);
 
+/** Held by everything that reads, lists or removes files of the storage, from
+ *  before the file or directory is opened until it is closed. A write
+ *  exchanges the stored file for the new one in two steps; without this a
+ *  reader on another task finds no file in between, or reads on in a file
+ *  that has been removed. The functions of this header take it themselves.
+ *  The same task may take it again. Hold it for the file access only: never
+ *  while writing a file or sending an answer. */
+void js_storage_files_lock(void);
+void js_storage_files_unlock(void);
+
 /** True if a script with this exact name (no .js suffix) exists on disk. */
 bool js_storage_exists(const char *name);
 
