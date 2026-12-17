@@ -9,10 +9,11 @@ effect started on one member, its tune values, a scene (plain and timed), and
 an effect copied from one member to the other the way the apps' swarm sync
 does it.
 
-The last two are about the moment a lamp writes tune values a member sent
-into its own copy of the effect (about 0.1 to 0.3 s after the change): a start
-made on that lamp then must still be announced to the swarm, and the effect
-must stay readable throughout.
+The last three are about moments when a request and a member's packet meet on
+one lamp. While it writes tune values a member sent into its own copy of the
+effect (about 0.1 to 0.3 s after the change), a start made on that lamp must
+still be announced to the swarm, and the effect must stay readable. And a start
+made while the lamp is starting what a member sent must not fail.
 
 Needs two unpaired test lamps, LAMP_HOST and LAMP_HOST2 (skipped otherwise),
 and NTP_SERVER for the timed scene. The swarm is a throwaway one, as in
@@ -76,9 +77,7 @@ def _follows(member, name, rx0, sent=1):
 
 
 def _both_play(swarm, name):
-    """Started on the first lamp only; the second follows it. (Two members
-    told to start an effect at the same moment: the one that is just starting
-    what the other sent answers the request with 500 "play failed".)"""
+    """Started on the first lamp only; the second follows it."""
     lamp, lamp2 = swarm
     for _ in range(3):   # a start can be missed by the radio; a second one is a new packet
         if _state(lamp)["current"] != name or _state(lamp2)["current"] != name:
@@ -361,3 +360,48 @@ def test_an_effect_stays_readable_while_a_member_changes_its_tunes(swarm, stored
     writes = _applied(lamp) - applied0
     assert writes >= 10, f"only {writes} tune changes reached the first lamp"
     assert not wrong, (f"{len(wrong)} of {2 * asked} answers wrong during {writes} rewrites", wrong[:10])
+
+
+def test_two_members_started_within_a_moment_both_start(swarm, stored):
+    """An effect started on one lamp reaches the other 0.1 to 0.3 s later. A
+    start made on that other lamp just then (an app that starts all lamps one
+    after the other) used to meet the half-done one: "play failed", or the
+    lamp played one effect and had saved the other as selected. At eight
+    delays, three times each, in both directions, script and hardcoded effects.
+
+    With two different effects either may be the one a lamp ends up with: the
+    other's packet may arrive just after its own start and is followed like any
+    other."""
+    lamp, lamp2 = swarm
+    listed = lamp.get("/api/js").json()["effects"]
+    both = set(_names(lamp2))
+    script = [e["name"] for e in listed if e["source"] == "script" and e["name"] in both
+              and e["name"] != "noop" and not e["name"].startswith("zz-test")]
+    hard = [e["name"] for e in listed if e["source"] == "hardcoded" and e["name"] != "carousel"]
+    assert len(script) >= 2 and len(hard) >= 2, (script, hard)
+    pairs = [(script[0], script[0]), (script[0], script[1]), (hard[0], hard[1])]
+    wrong = []
+    for i in range(24):
+        delay = (0.16, 0.18, 0.19, 0.20, 0.21, 0.22, 0.24, 0.30)[i % 8]
+        first, second = pairs[i % 3]
+        one, two = (lamp, lamp2) if i // 3 % 2 else (lamp2, lamp)
+        _both_play(swarm, "noop")
+        answers = {}
+
+        def start(l, name, after):
+            time.sleep(after)
+            answers[l] = l.post("/api/play", json={"file": name})
+
+        threads = [threading.Thread(target=start, args=a) for a in ((one, first, 0), (two, second, delay))]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        time.sleep(1.2)
+        for l in swarm:
+            if answers[l].status_code != 200:
+                wrong.append((i, delay, l.base, answers[l].status_code, answers[l].text.strip()))
+            s, sel = _state(l), l.get("/api/play/current").json()
+            if sel["playing"] not in (first, second) or sel["current"] != sel["playing"] or not s["fps"]:
+                wrong.append((i, delay, l.base, (first, second), sel, s["fps"]))
+    assert not wrong, wrong

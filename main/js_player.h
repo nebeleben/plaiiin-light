@@ -18,13 +18,16 @@ esp_err_t js_player_init(void);
  *  (pointer valid until the next call). */
 esp_err_t js_player_validate(const char *source, const char **err_out);
 
-/** Start playback from the given source. */
+/* Starts and stops go through js_api.c, which lets one run at a time. None of
+ * them switches the LEDs on. */
+
+/** Start the effect whose name is set (js_player_set_current_name); `source`
+ *  is ignored. */
 esp_err_t js_player_start(const char *source, int fps);
 
 /** Quiet start for a timed scene (the current name must be set): the effect's
  *  `time` starts at elapsed_ms and its seed is `seed`; params_json (may be
- *  NULL) is applied live once the program is loaded. Unlike js_player_start it
- *  never switches the LEDs on, so a lamp that is off stays dark. */
+ *  NULL) is applied live once the program is loaded. */
 esp_err_t js_player_start_at(int fps, uint32_t elapsed_ms, uint32_t seed, const char *params_json);
 
 /** Sets the running effect's `time` and seed without restarting it. */

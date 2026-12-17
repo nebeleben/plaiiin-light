@@ -428,9 +428,6 @@ esp_err_t js_player_start(const char *source, int fps)
      * raw source body and look up s_current_name's .bc instead. The caller
      * (js_api_play) is expected to set_current_name before invoking start. */
     (void) source;
-    js_player_stop();
-    if (s_task != NULL) return ESP_ERR_TIMEOUT;   /* see start_task */
-    if (!led_control_is_on()) led_control_enable();
     return start_task(fps, false, 0, 0, NULL);
 }
 
@@ -642,7 +639,6 @@ esp_err_t js_player_start_cbench(int mode, int fps)
 {
     js_player_stop();
     if (s_task != NULL) return ESP_ERR_TIMEOUT;   /* see start_task */
-    if (!led_control_is_on()) led_control_enable();
     xSemaphoreTake(s_lock, portMAX_DELAY);
     s_fps = fps > 0 ? fps : JS_DEFAULT_FPS;
     fps_reset();

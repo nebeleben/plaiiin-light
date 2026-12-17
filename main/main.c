@@ -78,15 +78,11 @@ static void boot_restore_panel(void)
                 snprintf(name, sizeof(name), "noop");
                 config_store_set_str(CONFIG_KEY_CURRENT_JS, name);
             }
-            if (want_on) {
-                char *src = NULL; size_t len = 0;
-                if (js_storage_read(name, &src, &len) == ESP_OK) {
-                    if (js_player_start(src, JS_DEFAULT_FPS) == ESP_OK) {
-                        js_player_set_current_name(name);
-                        ESP_LOGI(TAG, "Resumed js mode with %s", name);
-                    }
-                    free(src);
-                }
+            // Not js_player_start() here: the name was set only after it, and
+            // the player task, faster on some lamps, found none and ended. Nor
+            // did it know the hardcoded effects.
+            if (want_on && js_api_resume_at_boot() == ESP_OK) {
+                ESP_LOGI(TAG, "Resumed js mode with %s", name);
             }
         }
     }
@@ -401,6 +397,7 @@ void app_main(void)
         ESP_LOGW(TAG, "JS storage init failed — /api/js endpoints disabled");
     }
     js_player_init();
+    js_api_init();
     scene_run_init();   // the timed-scene player: idle until a timed scene is activated
 
     // Phase 29 — load the wormhole render mode + per-ring config. Applies the

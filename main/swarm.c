@@ -519,12 +519,12 @@ static void swarm_apply(const swarm_snapshot_t *pkt)
         //     re-enables the LEDs if they're off, so an unguarded play call
         //     here fought light_api_apply_power(false) above and left an
         //     "off" origin's peers stuck on. Mirrors light_api_apply_mode's
-        //     own js branch, which only calls start_current_js() when
+        //     own js branch, which only calls js_api_play_selected() when
         //     led_control_is_on().
         //   finding 2 (important) — skip the play call entirely when the
         //     receiver is already running this exact script, mirroring
-        //     start_current_js()'s js_api_is_running()+name-match fast path
-        //     (light_api.c) — otherwise every accepted packet (e.g. a
+        //     js_api_play_selected()'s js_api_is_running()+name-match fast path
+        //     (js_api.c) — otherwise every accepted packet (e.g. a
         //     peer's brightness-only nudge) restarted the animation from
         //     frame 0 on every receiver.
         //   2.7.0 — the "only when ON" guard is gone: js_api_play() itself
@@ -551,7 +551,7 @@ static void swarm_apply(const swarm_snapshot_t *pkt)
         // anything while off.
         if (ok_to_flip_mode) {
             // Idempotent: if we just played (or the fast path found it
-            // already playing), start_current_js()'s own fast path inside
+            // already playing), js_api_play_selected()'s own fast path inside
             // this call just no-ops.
             light_api_apply_mode("js");
         }

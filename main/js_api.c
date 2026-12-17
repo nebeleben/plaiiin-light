@@ -13,12 +13,34 @@
 #include <stdbool.h>
 
 #include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 static const char *TAG = "js_api";
+
+// One start or stop of playback at a time. They come from several tasks (a
+// request, the swarm worker, the timed-scene player, Bluetooth, buttons), and
+// each is several steps: end what plays, set the name, start the player, save
+// the selection. Two at once both saw the old player gone, and the second then
+// met the first one's player: its start failed ("play failed"), or the effect
+// playing was not the one saved as selected. Now the later one waits and wins.
+// Order: the scene player's lock and the LED power lock are taken before this
+// one (both call js_api_halt / js_api_start_at), so nothing under it may call
+// scene_run_user_change() or switch the LEDs' power.
+static SemaphoreHandle_t s_stage;
+static StaticSemaphore_t s_stage_mem;
+
+static void stage_lock(void)   { if (s_stage) xSemaphoreTake(s_stage, portMAX_DELAY); }
+static void stage_unlock(void) { if (s_stage) xSemaphoreGive(s_stage); }
+
+void js_api_init(void)
+{
+    if (!s_stage) s_stage = xSemaphoreCreateMutexStatic(&s_stage_mem);
+}
 
 // The program as .bc bytes in a block of exactly its size (a few hundred
 // bytes for a small effect, under 7 KB for the largest), or NULL when memory
@@ -672,10 +694,18 @@ esp_err_t js_api_play(const char *name, int fps)
     return js_api_play_ex(name, fps, true);
 }
 
-esp_err_t js_api_play_ex(const char *name, int fps, bool autoswitch)
+// Ends whichever runtime is live. Caller holds the stage lock.
+static void halt_locked(void)
 {
-    scene_run_user_change(SCENE_RUN_LOOK);
-    if (!name || !name[0]) return ESP_ERR_INVALID_ARG;
+    js_player_stop();
+    js_player_set_current_name(NULL);
+    hardcoded_runtime_stop();
+}
+
+// js_api_play_ex without the end of a running timed scene. Caller holds the
+// stage lock.
+static esp_err_t play_locked(const char *name, int fps, bool autoswitch)
+{
     if (fps <= 0) fps = JS_DEFAULT_FPS;
 
     /* Phase 35 — hardcoded effects take precedence by name. Stop whichever
@@ -685,12 +715,12 @@ esp_err_t js_api_play_ex(const char *name, int fps, bool autoswitch)
     /* Changing the effect never turns the lamp on; only the user does (power
      * on, or a scene that sets "on"). While off, playing just selects the
      * effect: it's persisted, and power-on starts it (light_api_apply_power
-     * -> start_current_js). Starting the player here used to set the LEDs'
+     * -> js_api_play_selected). Starting the player here used to set the LEDs'
      * power flag without a fade-in, so the lamp stayed dark while
      * /api/state reported it on. */
     if (!led_control_is_on()) {
         if (!hc && !js_storage_exists(name)) return ESP_ERR_NOT_FOUND;
-        js_api_stop();
+        halt_locked();
         config_store_set_str(CONFIG_KEY_CURRENT_JS, name);
         swarm_notify_state();
         return ESP_OK;
@@ -745,6 +775,43 @@ esp_err_t js_api_play_ex(const char *name, int fps, bool autoswitch)
     config_store_set_str(CONFIG_KEY_CURRENT_JS, name);
     swarm_notify_state();   // PlanV3 V2.5 — see the hardcoded-effect branch above
     return ESP_OK;
+}
+
+esp_err_t js_api_play_ex(const char *name, int fps, bool autoswitch)
+{
+    scene_run_user_change(SCENE_RUN_LOOK);
+    if (!name || !name[0]) return ESP_ERR_INVALID_ARG;
+    stage_lock();
+    esp_err_t err = play_locked(name, fps, autoswitch);
+    stage_unlock();
+    return err;
+}
+
+// True when the effect saved as selected plays already; its name goes into
+// `name` ("" when none is selected). Caller holds the stage lock.
+static bool selected_plays(char *name, size_t cap)
+{
+    config_get_str_or(CONFIG_KEY_CURRENT_JS, name, cap, "");
+    const char *cur = js_api_current_name();
+    return name[0] && js_api_is_running() && cur && strcmp(cur, name) == 0;
+}
+
+esp_err_t js_api_play_selected(void)
+{
+    // Read and started in one go: an effect started on another task meanwhile
+    // is the selected one, not to be replaced by the one before it.
+    char name[64] = {0};
+    stage_lock();
+    bool plays = selected_plays(name, sizeof(name));
+    stage_unlock();
+    if (plays) return ESP_OK;
+    if (!name[0]) return ESP_ERR_NOT_FOUND;
+    scene_run_user_change(SCENE_RUN_LOOK);   // as any start does; never under the lock
+    stage_lock();
+    esp_err_t err = selected_plays(name, sizeof(name)) ? ESP_OK
+                  : name[0] ? play_locked(name, JS_DEFAULT_FPS, true) : ESP_ERR_NOT_FOUND;
+    stage_unlock();
+    return err;
 }
 
 // POST /api/play  body: {"file":"sparkle","fps":10}
@@ -897,16 +964,16 @@ void js_api_stop(void)
 
 void js_api_halt(void)
 {
-    js_player_stop();
-    js_player_set_current_name(NULL);
-    hardcoded_runtime_stop();
+    stage_lock();
+    halt_locked();
+    stage_unlock();
 }
 
-esp_err_t js_api_start_at(const char *name, uint32_t elapsed_ms, uint32_t seed, const char *params_json)
+// `called`: the esp_log_timestamp() elapsed_ms belongs to. Caller holds the
+// stage lock.
+static esp_err_t start_at_locked(const char *name, uint32_t called, uint32_t elapsed_ms, uint32_t seed,
+                                 const char *params_json)
 {
-    // elapsed_ms is the effect's clock now: the time the other player takes
-    // to stop goes on top, or the effect would run behind by it.
-    uint32_t called = esp_log_timestamp();
     const hardcoded_effect_t *hc = hardcoded_effect_find(name);
     if (hc) {
         js_player_stop();
@@ -917,6 +984,31 @@ esp_err_t js_api_start_at(const char *name, uint32_t elapsed_ms, uint32_t seed, 
     hardcoded_runtime_stop();
     js_player_set_current_name(name);
     return js_player_start_at(JS_DEFAULT_FPS, elapsed_ms + (esp_log_timestamp() - called), seed, params_json);
+}
+
+esp_err_t js_api_start_at(const char *name, uint32_t elapsed_ms, uint32_t seed, const char *params_json)
+{
+    // elapsed_ms is the effect's clock now: the time another start and the
+    // other player take to end goes on top, or the effect would run behind.
+    uint32_t called = esp_log_timestamp();
+    stage_lock();
+    esp_err_t err = start_at_locked(name, called, elapsed_ms, seed, params_json);
+    stage_unlock();
+    return err;
+}
+
+esp_err_t js_api_resume_at_boot(void)
+{
+    char name[64] = {0};
+    stage_lock();
+    esp_err_t err = ESP_OK;
+    if (!js_api_is_running()) {   // else a request or the swarm was first
+        config_get_str_or(CONFIG_KEY_CURRENT_JS, name, sizeof(name), "");
+        uint32_t now = esp_log_timestamp();
+        err = start_at_locked(name, now, 0, now & 0xFFFFFFu, NULL);
+    }
+    stage_unlock();
+    return err;
 }
 
 void js_api_set_clock(uint32_t elapsed_ms, uint32_t seed)
@@ -1060,7 +1152,10 @@ static esp_err_t bench_handler(httpd_req_t *req)
     int fps = 120;
     const char *fp = strstr(buf, "\"fps\"");
     if (fp) { fp = strchr(fp, ':'); if (fp) fps = atoi(fp + 1); }
+    if (!led_control_is_on()) led_control_enable();   // before the lock: it takes the LED power lock
+    stage_lock();
     esp_err_t err = js_player_start_cbench(mode, fps);
+    stage_unlock();
     if (err != ESP_OK) return send_err_json(req, 500, "bench start failed");
     httpd_resp_set_type(req, "application/json");
     char resp[80];

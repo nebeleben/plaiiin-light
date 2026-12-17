@@ -17,6 +17,10 @@
  *  override this. */
 #define JS_DEFAULT_FPS 30
 
+/** Before anything plays (main.c): the lock that lets one start or stop of
+ *  playback run at a time. */
+void js_api_init(void);
+
 /** Register JS CRUD and playback HTTP endpoints. */
 esp_err_t js_api_register(httpd_handle_t server);
 
@@ -49,6 +53,10 @@ esp_err_t js_api_play(const char *name, int fps);
  *  clobber a mode the user just set by hand. */
 esp_err_t js_api_play_ex(const char *name, int fps, bool autoswitch);
 
+/** Play the effect saved as selected, unless it plays already.
+ *  ESP_ERR_NOT_FOUND when none is selected or it is gone. */
+esp_err_t js_api_play_selected(void);
+
 /** Step to the next/previous script alphabetically and play it.
  *  Returns ESP_OK + writes chosen name into out_name on success. */
 esp_err_t js_api_play_next(char *out_name, size_t out_len);
@@ -66,6 +74,8 @@ void js_api_halt(void);
  *  params_json (may be NULL) is applied once it is loaded.
  *  ESP_ERR_NOT_FOUND when the lamp has no such effect. */
 esp_err_t js_api_start_at(const char *name, uint32_t elapsed_ms, uint32_t seed, const char *params_json);
+/** The selected effect back after a restart, unless something plays by then. */
+esp_err_t js_api_resume_at_boot(void);
 /** Set the running effect's clock (and seed) without restarting it. */
 void js_api_set_clock(uint32_t elapsed_ms, uint32_t seed);
 /** The running effect's clock now, in ms; false when nothing plays. Built

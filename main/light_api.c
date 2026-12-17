@@ -122,25 +122,6 @@ void light_api_persist_power(bool on)
     persist_power(on);
 }
 
-/// Start playback of the persisted current_js. Returns ESP_OK if anything
-/// got loaded; ESP_ERR_NOT_FOUND if no script is selected or it's missing.
-///
-/// Phase 35 — delegates to js_api_play() which dispatches hardcoded effects
-/// vs PLBC scripts by name. We still keep the "already playing this script"
-/// fast-path so a power-on mid-fade-out doesn't bin the running animation's
-/// state (jumpy's head position, depthswirl's phase, etc.).
-static esp_err_t start_current_js(void)
-{
-    char name[64] = {0};
-    config_get_str_or(CONFIG_KEY_CURRENT_JS, name, sizeof(name), "");
-    if (!name[0]) return ESP_ERR_NOT_FOUND;
-    const char *cur = js_api_current_name();
-    if (js_api_is_running() && cur && strcmp(cur, name) == 0) {
-        return ESP_OK;
-    }
-    return js_api_play(name, JS_DEFAULT_FPS);
-}
-
 // --- Transport-agnostic helpers ---------------------------------------------
 //
 // These do the actual work and are called from both the HTTP handlers in this
@@ -182,10 +163,10 @@ static void apply_power(bool on, bool mirror)
     } else if (strcmp(mode, "js") == 0 && ws_server_get_mode() != LAMP_MODE_STREAM) {
         if (on) {
             led_control_power(true);
-            // start_current_js is idempotent — safe to call when the player
+            // js_api_play_selected is idempotent — safe to call when the player
             // is already running (e.g. user toggled on mid-fade-out, before
             // the fade-completion callback got a chance to stop it).
-            (void)start_current_js();
+            (void)js_api_play_selected();
         } else {
             // JS player keeps running through the fade-out. on_fade_complete()
             // will stop it once led_control's fade task finishes the ramp.
@@ -284,7 +265,7 @@ int light_api_apply_mode(const char *mode)
     if (strcmp(mode, "js") == 0) {
         ws_server_set_mode(LAMP_MODE_API);
         config_store_set_str(CONFIG_KEY_LAMP_MODE, "js");
-        if (led_control_is_on()) (void)start_current_js();
+        if (led_control_is_on()) (void)js_api_play_selected();
         mqtt_client_publish_state();
         swarm_notify_state();   // PlanV3 V2.5 — mirror to swarm (no-op if not an active member)
         return 0;
@@ -351,7 +332,7 @@ void light_api_exit_stream(void)
     char mode[16] = {0};
     get_persistent_mode(mode, sizeof(mode));
     if (strcmp(mode, "js") == 0 && led_control_is_on()) {
-        (void)start_current_js();
+        (void)js_api_play_selected();
     } else if (strcmp(mode, "frame") == 0 && led_control_is_on()) {
         (void)frame_store_display();
     } else if (strcmp(mode, "api") == 0) {
