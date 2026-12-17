@@ -16,8 +16,8 @@
  * relay-once flooding so a swarm propagates beyond direct radio range.
  *
  * One swarm per lamp, provisioned by a client with a shared 16-hex id and
- * 64-hex HMAC key (see swarm_join). A background worker task (started once
- * the lamp is an active member) owns all of this: it is fed received
+ * 64-hex HMAC key (see swarm_join). A background worker task (there only
+ * while the lamp is an active member) owns all of this: it is fed received
  * packets by a minimal ESP-NOW callback (copy+queue only, no crypto in
  * WiFi-task context) and coalesces local-change notifications
  * (swarm_notify_state) into a broadcast at most ~10x/second.
@@ -110,7 +110,7 @@ void swarm_debug_stats(uint32_t *drop_auth, uint32_t *drop_replay,
 /** FreeRTOS stack high-water mark for the swarm worker task (js_api_play
  *  runs on this 4 KB task), in bytes: the smallest amount of headroom the
  *  task has ever had, since it started. Returns 0 if the worker task isn't
- *  running (not an active member, or not yet activated). For
+ *  running (not an active member). For
  *  /api/swarm/stats instrumentation only — not a control input. */
 uint32_t swarm_worker_stack_free(void);
 

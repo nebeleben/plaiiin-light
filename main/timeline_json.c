@@ -87,10 +87,12 @@ bool tl_json_has_timeline_keys(const cJSON *doc)
 
 const char tl_no_memory[] = "out of memory";
 
-// Fills `out`, which has room for `cap` cues.
-static const char *from_json(const cJSON *doc, tl_doc_t *out, int cap)
+// Fills `out`, which has room for `cap` cues. check_only: the document is
+// checked just the same but not kept; `out` has room for one cue, used for
+// each in turn.
+static const char *from_json(const cJSON *doc, tl_doc_t *out, int cap, bool check_only)
 {
-    memset(out, 0, tl_doc_size(cap));
+    memset(out, 0, tl_doc_size(check_only ? 1 : cap));
     const cJSON *v;
     if ((v = cJSON_GetObjectItem(doc, "fade"))) {
         if (!cJSON_IsNumber(v)) return MSG_FADE;
@@ -103,13 +105,15 @@ static const char *from_json(const cJSON *doc, tl_doc_t *out, int cap)
     }
     const char *err = look_from_json(doc, &out->start);
     if (err) return err;
+    tl_cue_rule_t rules[TL_MAX_CUES];
     if ((v = cJSON_GetObjectItem(doc, "cues"))) {
         if (!cJSON_IsArray(v) || cJSON_GetArraySize(v) > TL_MAX_CUES) return MSG_CUES;
         const cJSON *c;
         cJSON_ArrayForEach(c, v) if (!cJSON_IsObject(c)) return MSG_CUES;
         cJSON_ArrayForEach(c, v) {
             if (out->n_cues >= cap) return MSG_CUES;   // never past the room
-            tl_look_t *l = &out->cues[out->n_cues];
+            tl_look_t *l = &out->cues[check_only ? 0 : out->n_cues];
+            if (check_only) memset(l, 0, sizeof *l);
             const cJSON *at = cJSON_GetObjectItem(c, "at");
             if (!cJSON_IsNumber(at)) return MSG_AT;
             l->at_ms = sec_to_ms(at->valuedouble);
@@ -119,22 +123,36 @@ static const char *from_json(const cJSON *doc, tl_doc_t *out, int cap)
                 l->fade_ms = sec_to_ms(f->valuedouble);
             }
             if ((err = look_from_json(c, l))) return err;
-            out->n_cues++;
+            rules[out->n_cues++] = tl_cue_rule(l);
         }
     }
-    return tl_validate(out);
+    return tl_check(out->loop_ms, out->start.fade_ms, rules, out->n_cues);
+}
+
+// The cues a document has. A "cues" of the wrong shape counts as none:
+// from_json refuses it in the order of its checks.
+static int cue_count(const cJSON *doc)
+{
+    const cJSON *cues = cJSON_GetObjectItem(doc, "cues");
+    int n = cJSON_IsArray(cues) ? cJSON_GetArraySize(cues) : 0;
+    return n > TL_MAX_CUES ? 0 : n;
 }
 
 tl_doc_t *tl_doc_from_json(const cJSON *doc, const char **bad)
 {
-    // Room for the cues the document has. A "cues" of the wrong shape sizes
-    // nothing: from_json refuses it in the order of its checks.
-    const cJSON *cues = cJSON_GetObjectItem(doc, "cues");
-    int n = cJSON_IsArray(cues) ? cJSON_GetArraySize(cues) : 0;
-    if (n > TL_MAX_CUES) n = 0;
+    int n = cue_count(doc);
     tl_doc_t *tl = malloc(tl_doc_size(n));
     if (!tl) { *bad = tl_no_memory; return NULL; }
-    *bad = from_json(doc, tl, n);
+    *bad = from_json(doc, tl, n, false);
     if (*bad) { free(tl); return NULL; }
     return tl;
+}
+
+const char *tl_json_check(const cJSON *doc)
+{
+    tl_doc_t *tl = malloc(tl_doc_size(1));
+    if (!tl) return tl_no_memory;
+    const char *bad = from_json(doc, tl, cue_count(doc), true);
+    free(tl);
+    return bad;
 }

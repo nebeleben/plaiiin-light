@@ -502,7 +502,11 @@ static tl_doc_t *parse(const char *json, const char **bad)
     cJSON *j = cJSON_Parse(json);
     assert(j);
     memset(&A, 0, sizeof A);
+    const char *checked = tl_json_check(j);
+    assert(A.n == 1 && A.max == tl_doc_size(1));   /* however many cues */
+    memset(&A, 0, sizeof A);
     tl_doc_t *d = tl_doc_from_json(j, bad);
+    assert(checked == *bad || (checked && *bad && strcmp(checked, *bad) == 0));
     cJSON_Delete(j);
     return d;
 }
@@ -560,10 +564,49 @@ static void no_memory_is_told_apart(void)
     memset(&A, 0, sizeof A);
     A.fail = true;
     assert(tl_doc_from_json(j, &bad) == NULL && bad == tl_no_memory);
+    assert(tl_json_check(j) == tl_no_memory);
     assert(strcmp(bad, "out of memory") == 0);
     cJSON_Delete(j);
     assert(parse("{\"cues\":[{\"at\":0}]}", &bad) == NULL && bad != tl_no_memory);
     assert(strcmp(bad, "cue.at must be a number above 0 and at most 86400") == 0);
+}
+
+/* Documents put together at random, from fields that are right and fields
+ * that are not: parse() compares the check with the building. */
+static const char *pick(const char *const *of, int n) { return of[rand() % n]; }
+#define PICK(a) pick(a, (int)(sizeof a / sizeof a[0]))
+
+static void the_check_and_the_building_agree(void)
+{
+    static const char *const at[] = { "\"at\":%d,", "\"at\":%d,", "\"at\":%d,", "\"at\":%d,", "\"at\":%d,",
+                                      "\"at\":%d,", "\"at\":0,", "\"at\":\"x\",", "", "\"at\":90000," };
+    static const char *const fade[] = { "", "", "", "\"fade\":1,", "\"fade\":0,", "\"fade\":9,", "\"fade\":-1,", "\"fade\":null," };
+    static const char *const look[] = { "", "\"script\":\"a\",", "\"script\":\"a\",\"params\":{\"speed\":2},",
+                                        "\"image\":\"img-001\",", "\"mode\":\"api\",", "\"params\":{\"speed\":2},",
+                                        "\"script\":\"a\",\"params\":{\"a-tune-name-of-more-than-32-characters\":2},",
+                                        "\"params\":{}," };
+    static const char *const head[] = { "", "\"loop\":100,", "\"loop\":100,", "\"loop\":100,\"fade\":2,", "\"fade\":2,",
+                                        "\"loop\":0,", "\"loop\":3,", "\"loop\":\"x\"," };
+    srand(1);
+    int good = 0;
+    for (int i = 0; i < 20000; i++) {
+        char json[4096];
+        int n = rand() % 18, t = 0;
+        size_t off = (size_t)snprintf(json, sizeof json, "{%s%s\"cues\":[", PICK(head), rand() % 4 ? "" : PICK(look));
+        for (int c = 0; c < n; c++) {
+            char when[32];
+            t += rand() % 40 ? 1 + rand() % 5 : 0;
+            snprintf(when, sizeof when, rand() % 4 ? at[0] : PICK(at), t);
+            off += (size_t)snprintf(json + off, sizeof json - off, "%s{%s%s%s\"x\":0}", c ? "," : "", when,
+                                    rand() % 4 ? "" : PICK(fade), rand() % 4 ? look[2] : PICK(look));
+        }
+        snprintf(json + off, sizeof json - off, "]}");
+        const char *bad;
+        tl_doc_t *d = parse(json, &bad);
+        if (d) { good++; assert(guard_intact() && d->n_cues == n); }
+        free(d);
+    }
+    assert(good > 1000 && good < 19000);   /* both kinds were tried */
 }
 
 static int n_tests;
@@ -605,6 +648,7 @@ int main(void)
     T(two_cues_parse_into_the_room_of_two);
     T(too_many_cues_size_nothing);
     T(no_memory_is_told_apart);
+    T(the_check_and_the_building_agree);
     printf("test_timeline: %d tests ok\n", n_tests);
     return 0;
 }

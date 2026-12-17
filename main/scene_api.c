@@ -162,9 +162,7 @@ static const char *validate_timeline(const cJSON *doc)
 {
     if (!tl_json_has_timeline_keys(doc)) return NULL;
     const char *bad = validate_cue_fields(doc);
-    if (bad) return bad;
-    free(tl_doc_from_json(doc, &bad));   // on the heap: never on a task stack
-    return bad;
+    return bad ? bad : tl_json_check(doc);
 }
 
 // ---------- capture ---------------------------------------------------------
@@ -686,11 +684,9 @@ static int keep_stored_timeline(const char *name, cJSON *doc)
     static const char *keys[] = { "cues", "loop", "fade" };
     int st = 0;
     for (int i = 0; i < 3 && !st; i++) {
-        cJSON *v = cJSON_GetObjectItem(old, keys[i]);
-        if (!v) continue;
-        cJSON *copy = cJSON_Duplicate(v, true);
-        if (!copy) { st = 500; break; }
-        cJSON_AddItemToObject(doc, keys[i], copy);
+        // Moved, not copied: a timeline is up to ~30 KB as a tree.
+        cJSON *v = cJSON_DetachItemFromObject(old, keys[i]);
+        if (v && !cJSON_AddItemToObject(doc, keys[i], v)) { cJSON_Delete(v); st = 500; }
     }
     cJSON_Delete(old);
     return st;

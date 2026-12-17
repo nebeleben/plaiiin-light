@@ -238,8 +238,24 @@ static uint32_t s_dedupe_clock = 0;   // logical LRU clock, worker-task-only
 
 static QueueHandle_t s_rx_queue = NULL;
 static bool s_rx_cb_installed = false;
-static bool s_task_started = false;
-static TaskHandle_t s_worker_task_handle = NULL;
+static TaskHandle_t s_worker_task_handle = NULL;   // NULL: no worker
+
+// The worker and its queue (~9 KB) exist only while this lamp is an enabled
+// member: swarm_activate() starts them, the worker ends itself and removes
+// both once it sees that the lamp no longer is. s_run_lock is held for either
+// and by everyone who puts something in the queue, which may be gone.
+static StaticSemaphore_t s_run_lock_mem;
+static SemaphoreHandle_t s_run_lock;
+
+// Never waits: also called from the radio's callback. Dropped if the queue is
+// full or gone, or the worker is just starting or ending.
+static bool queue_put(const swarm_rx_item_t *item)
+{
+    if (!s_run_lock || xSemaphoreTake(s_run_lock, 0) != pdTRUE) return false;
+    bool put = s_rx_queue && xQueueSend(s_rx_queue, item, 0) == pdTRUE;
+    xSemaphoreGive(s_run_lock);
+    return put;
+}
 
 // =============================================================================
 // Hex helpers
@@ -561,18 +577,15 @@ static void swarm_apply(const swarm_snapshot_t *pkt)
 
 static void swarm_radio_recv_cb(const uint8_t *mac, const uint8_t *data, size_t len)
 {
-    if (!s_rx_queue || len == 0 || len > SW_MAX_PACKET_LEN) return;
+    if (!s_member || !s_enabled || len == 0 || len > SW_MAX_PACKET_LEN) return;
     swarm_rx_item_t item;
     memcpy(item.data, data, len);
     item.len = (uint8_t)len;
     if (mac) memcpy(item.mac, mac, 6);
     else memset(item.mac, 0, 6);
-    // Non-blocking send (0 tick timeout): this runs in the esp_now driver's
-    // callback context, not an ISR, but it must never block — drop-on-full
-    // per the plan's pin.
-    if (xQueueSend(s_rx_queue, &item, 0) != pdTRUE) {
-        s_rx_queue_full++;
-    }
+    // This runs in the esp_now driver's callback context, not an ISR, but it
+    // must never block — drop-on-full per the plan's pin.
+    if (!queue_put(&item)) s_rx_queue_full++;
 }
 
 static void swarm_relay(const swarm_rx_item_t *item, size_t hdr_len)
@@ -992,6 +1005,33 @@ static void swarm_capture_live_channel(void)
     }
 }
 
+// The lamp left the swarm (or it was switched off): the worker ends and gives
+// its memory back. Returns only if the lamp is a member again meanwhile.
+static void worker_end(void)
+{
+    xSemaphoreTake(s_run_lock, portMAX_DELAY);
+    if (s_member && s_enabled) {
+        xSemaphoreGive(s_run_lock);
+        return;
+    }
+    // What was still to be sent was meant for the swarm this lamp has left.
+    s_tx_pending = false;
+    s_scene_pending = false;
+    s_params_pending = false;
+#ifdef CONFIG_PLAIIIN_TIMED_SCENES
+    s_timed_pending = false;
+    s_snapshot_repeats = 0;
+    s_tx_run_end_only = false;
+#endif
+    s_late_left = 0;
+    vQueueDelete(s_rx_queue);
+    s_rx_queue = NULL;
+    s_worker_task_handle = NULL;
+    xSemaphoreGive(s_run_lock);
+    ESP_LOGI(TAG, "worker ended");
+    vTaskDelete(NULL);
+}
+
 static void swarm_worker_task(void *arg)
 {
     (void)arg;
@@ -1004,6 +1044,7 @@ static void swarm_worker_task(void *arg)
     int recapture_countdown = 0;
     int32_t wait_ms = 100;
     for (;;) {
+        if (!s_member || !s_enabled) worker_end();
         swarm_rx_item_t item;
         TickType_t wait = pdMS_TO_TICKS(wait_ms);
         BaseType_t got = xQueueReceive(s_rx_queue, &item, wait > 0 ? wait : 1);
@@ -1129,12 +1170,10 @@ static void swarm_worker_task(void *arg)
 // =============================================================================
 // Activation — idempotent. Called whenever this lamp transitions into an
 // active (member && enabled) state: at boot (swarm_init), on swarm_join, and
-// on swarm_set_enabled(true). The RX callback and worker task, once
-// installed/started, are left running for the process lifetime (see the
-// report's concurrency notes on why: avoids a second, unsynchronized
-// swarm_radio_set_rx() call racing live RX traffic). Both gate their actual
-// work on s_member/s_enabled internally, so a disabled-but-once-activated
-// lamp costs a harmlessly idling task, not stale behavior.
+// on swarm_set_enabled(true). The RX callback, once installed, stays for the
+// process lifetime (avoids a second, unsynchronized swarm_radio_set_rx() call
+// racing live RX traffic) and drops everything while the lamp is not an
+// enabled member; the worker and its queue go then (worker_end()).
 // =============================================================================
 
 static void swarm_activate(void)
@@ -1158,6 +1197,9 @@ static void swarm_activate(void)
         }
     }
 
+    // The flags are set by now: a worker that is just about to end sees them
+    // under the lock and goes on, or is gone when we get the lock.
+    xSemaphoreTake(s_run_lock, portMAX_DELAY);
     if (!s_rx_queue) {
         s_rx_queue = xQueueCreate(8, sizeof(swarm_rx_item_t));
     }
@@ -1165,28 +1207,28 @@ static void swarm_activate(void)
         swarm_radio_set_rx(swarm_radio_recv_cb);
         s_rx_cb_installed = true;
     }
-    if (!s_task_started && s_rx_queue) {
+    if (!s_worker_task_handle && s_rx_queue) {
         if (xTaskCreate(swarm_worker_task, "swarm_worker", 6144, NULL,
-                         tskIDLE_PRIORITY + 2, &s_worker_task_handle) == pdPASS) {
-            s_task_started = true;
-        } else {
+                         tskIDLE_PRIORITY + 2, &s_worker_task_handle) != pdPASS) {
+            s_worker_task_handle = NULL;
             ESP_LOGE(TAG, "failed to start swarm worker task");
         }
     }
+    xSemaphoreGive(s_run_lock);
 }
 
 // Worker-task stack high-water mark, in bytes — see swarm.h. Callable from
 // any task: uxTaskGetStackHighWaterMark() is safe to call on a handle from
-// outside the target task. Returns 0 if the worker was never started (the
-// only writer of s_worker_task_handle is swarm_activate(), and it's never
-// cleared once set, matching the "tasks run for the process lifetime" note
-// above).
+// outside the target task, and under the lock the worker can't end meanwhile.
+// Returns 0 while there is no worker.
 uint32_t swarm_worker_stack_free(void)
 {
-    if (!s_worker_task_handle) return 0;
+    if (!s_run_lock) return 0;
     // uxTaskGetStackHighWaterMark() returns the minimum-ever-remaining
     // headroom in stack *words* (StackType_t units), not bytes.
-    UBaseType_t words = uxTaskGetStackHighWaterMark(s_worker_task_handle);
+    xSemaphoreTake(s_run_lock, portMAX_DELAY);
+    UBaseType_t words = s_worker_task_handle ? uxTaskGetStackHighWaterMark(s_worker_task_handle) : 0;
+    xSemaphoreGive(s_run_lock);
     return (uint32_t)words * (uint32_t)sizeof(StackType_t);
 }
 
@@ -1196,6 +1238,7 @@ uint32_t swarm_worker_stack_free(void)
 
 void swarm_init(void)
 {
+    s_run_lock = xSemaphoreCreateMutexStatic(&s_run_lock_mem);
     char id_hex[17] = {0};
     char key_hex[65] = {0};
     config_get_str_or(CONFIG_KEY_SW_ID, id_hex, sizeof(id_hex), "");
@@ -1358,7 +1401,7 @@ void swarm_notify_timed(const char *name, int64_t start_at_ms, bool on)
     swarm_drop_run_end();
     // Kind 1 and kind 3 out now, not at the worker's next 100 ms turn: a
     // member's own run-end repeats stop when it hears them.
-    if (s_rx_queue) xQueueSend(s_rx_queue, &s_wake_item, 0);
+    queue_put(&s_wake_item);
 }
 #endif
 

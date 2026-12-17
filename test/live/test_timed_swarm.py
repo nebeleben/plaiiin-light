@@ -91,12 +91,12 @@ def swarm(lamp, lamp2, restore):
         time.sleep(1.5)   # the two power-on snapshots cross and are applied
         yield lamp, lamp2
     finally:
+        stack = lamp2.get("/api/swarm/stats").json().get("stackFree")   # 0 once it has left
         for l in (lamp, lamp2):
             try:
                 l.delete("/api/swarm")
             except requests.RequestException:
                 pass
-        stack = lamp2.get("/api/swarm/stats").json().get("stackFree")
         print(f"\nswarm worker stack free (high-water mark) on {lamp2.base}: {stack} bytes")
         for l in (lamp, lamp2):
             got = l.get("/api/swarm").json()

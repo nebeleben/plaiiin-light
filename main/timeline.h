@@ -209,37 +209,52 @@ static inline float tl__param_value(const tl_doc_t *d, const int *chain, int c, 
 
 /* ---- public ------------------------------------------------------------- */
 
-/* NULL, or one of the messages of the scene document table. */
-static inline const char *tl_validate(const tl_doc_t *d)
+/* What the rules need to know of a cue. */
+typedef struct { int32_t at_ms, fade_ms; bool tunes_alone; /* params without a script */ } tl_cue_rule_t;
+
+static inline tl_cue_rule_t tl_cue_rule(const tl_look_t *c)
 {
-    if (d->loop_ms != 0 && (d->loop_ms < TL_MIN_LOOP_MS || d->loop_ms > TL_MAX_LOOP_MS))
+    return (tl_cue_rule_t){ c->at_ms, c->fade_ms, c->n_params > 0 && c->content != TL_SCRIPT };
+}
+
+/* NULL, or one of the messages of the scene document table. */
+static inline const char *tl_check(int32_t loop_ms, int32_t start_fade_ms, const tl_cue_rule_t *cues, int n_cues)
+{
+    if (loop_ms != 0 && (loop_ms < TL_MIN_LOOP_MS || loop_ms > TL_MAX_LOOP_MS))
         return "loop must be a number from 1 to 3600";
-    if (d->start.fade_ms < 0 || d->start.fade_ms > TL_MAX_FADE_MS)
+    if (start_fade_ms < 0 || start_fade_ms > TL_MAX_FADE_MS)
         return "fade must be a number from 0 to 3600";
     int32_t prev = 0;
-    for (int i = 0; i < d->n_cues; i++) {
-        const tl_look_t *c = &d->cues[i];
+    for (int i = 0; i < n_cues; i++) {
+        const tl_cue_rule_t *c = &cues[i];
         if (c->at_ms <= 0 || c->at_ms > TL_MAX_AT_MS)
             return "cue.at must be a number above 0 and at most 86400";
         if (c->at_ms <= prev) return "cue times must rise";
         prev = c->at_ms;
         if (c->fade_ms < 0 || c->fade_ms > TL_MAX_FADE_MS)
             return "fade must be a number from 0 to 3600";
-        if (c->n_params > 0 && c->content != TL_SCRIPT)
+        if (c->tunes_alone)
             return "a cue with params needs its script";
     }
-    if (d->loop_ms > 0)
-        for (int i = 0; i < d->n_cues; i++) {
-            const tl_look_t *c = &d->cues[i];
-            if (c->at_ms >= d->loop_ms || (int64_t)c->at_ms + c->fade_ms > d->loop_ms)
+    if (loop_ms > 0)
+        for (int i = 0; i < n_cues; i++) {
+            const tl_cue_rule_t *c = &cues[i];
+            if (c->at_ms >= loop_ms || (int64_t)c->at_ms + c->fade_ms > loop_ms)
                 return "a cue must start before the loop ends and finish fading by then";
         }
-    if (d->start.fade_ms > 0) {
-        int32_t limit = d->n_cues > 0 ? d->cues[0].at_ms : d->loop_ms;
-        if (d->loop_ms == 0 || d->start.fade_ms > limit)
+    if (start_fade_ms > 0) {
+        int32_t limit = n_cues > 0 ? cues[0].at_ms : loop_ms;
+        if (loop_ms == 0 || start_fade_ms > limit)
             return "fade on the scene needs loop and must end before the first cue";
     }
     return NULL;
+}
+
+static inline const char *tl_validate(const tl_doc_t *d)
+{
+    tl_cue_rule_t cues[TL_MAX_CUES];
+    for (int i = 0; i < d->n_cues && i < TL_MAX_CUES; i++) cues[i] = tl_cue_rule(&d->cues[i]);
+    return tl_check(d->loop_ms, d->start.fade_ms, cues, d->n_cues);
 }
 
 static inline bool tl_is_timed(const tl_doc_t *d) { return d->n_cues > 0 || d->loop_ms > 0; }
