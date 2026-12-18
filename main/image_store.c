@@ -63,7 +63,7 @@ static esp_err_t write_label(int slot, const char *label)
     if (!label || !*label) { remove_file(path); return ESP_OK; }
     SCENE_RUN_COUNT_FILE_WRITE();
     // Whole or not at all: a write that fails leaves the stored label as it was.
-    return js_storage_put_file(path, label, strlen(label), NULL, 0) == ESP_OK ? ESP_OK : ESP_FAIL;
+    return js_storage_put_file(path, label, strlen(label), NULL, 0, false);
 }
 
 static void read_label(int slot, char *out, size_t cap)
@@ -127,11 +127,12 @@ esp_err_t image_store_save_current(const char *label, char *out_name, size_t out
     char path[32];
     slot_path(slot, path, sizeof(path));
     SCENE_RUN_COUNT_FILE_WRITE();
-    err = js_storage_put_file(path, hdr, sizeof(hdr), rgb, len);
+    err = js_storage_put_file(path, hdr, sizeof(hdr), rgb, len, false);
     free(rgb);
-    if (err != ESP_OK) return ESP_FAIL;
+    if (err != ESP_OK) return err;
     /* Also clears a stale label left by an image deleted on older firmware. */
-    if (write_label(slot, label) != ESP_OK) { remove_file(path); return ESP_FAIL; }
+    err = write_label(slot, label);
+    if (err != ESP_OK) { remove_file(path); return err; }
 
     snprintf(out_name, out_cap, "img-%03d", slot);
     ESP_LOGI(TAG, "Saved %dx%d frame as %s", w, h, out_name);

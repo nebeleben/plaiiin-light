@@ -205,7 +205,7 @@
       "get": {
         "operationId": "getStorage",
         "summary": "Script storage",
-        "description": "SPIFFS usage for uploaded scripts (bytes) and file count.",
+        "description": "Storage usage in bytes and the number of scripts. free: what can be stored in addition; 24 KB are kept back so that everyday writes (tunes, the drawn frame) still work on a full lamp. unusable: the rest. used + free + unusable = total. A write that doesn't fit is answered at once with 507 \"storage full\".",
         "tags": [
           "system"
         ],
@@ -224,6 +224,9 @@
                       "type": "integer"
                     },
                     "free": {
+                      "type": "integer"
+                    },
+                    "unusable": {
                       "type": "integer"
                     },
                     "files": {

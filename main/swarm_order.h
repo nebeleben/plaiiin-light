@@ -17,9 +17,15 @@
 // within that time it is a crossing, after it a new change that is followed.
 //
 // One swarm_order_t per part of the state (effect or mode, colour, brightness,
-// power), its value written as text. A packet always carries the whole state:
-// a part its sender did not change still has the value from before, which is
-// told from a change by `before`.
+// power) and one for the scene, its value written as text. A packet always
+// carries the whole state: a part its sender did not change still has the
+// value from before. Two cases, in both of which it must not undo a change:
+//  - The change has been sent: told by `before`.
+//  - The change was made here and is still to be sent (`mine`): told by
+//    `value`, the last one the swarm knew. Without this a change of the colour
+//    here was lost whenever a member's change of the brightness arrived in the
+//    0.1 to 0.4 s before it went out (27 of 48 rounds within 0.25 s).
+// If the sender did change the same part, its change counts, being the first.
 //
 // No protocol change: members on older firmware take part as before. Plain
 // logic, no ESP-IDF; tested in test/host/test_swarm_order.c.
@@ -43,9 +49,11 @@ typedef enum {
     SWARM_ORDER_KEEP_OURS,     // keep it; it is our own change, announce it again
 } swarm_order_result_t;
 
-// This lamp (MAC `own`) announces `value` at now_ms.
-void swarm_order_sent(swarm_order_t *o, const uint8_t own[6], const char *value, int64_t now_ms);
+// This lamp (MAC `own`) announces `value` at now_ms. mine: it was changed here
+// (otherwise the first value of all is only noted, not taken for a change).
+void swarm_order_sent(swarm_order_t *o, const uint8_t own[6], bool mine, const char *value, int64_t now_ms);
 
-// A packet from `origin` with `value` arrived at at_ms.
+// A packet from `origin` with `value` arrived at at_ms. mine: this part was
+// changed here and has not been announced yet.
 swarm_order_result_t swarm_order_heard(swarm_order_t *o, const uint8_t own[6], const uint8_t origin[6],
-                                       bool relayed, const char *value, int64_t at_ms);
+                                       bool relayed, bool mine, const char *value, int64_t at_ms);

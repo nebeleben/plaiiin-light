@@ -2,6 +2,7 @@
 
 #include "esp_err.h"
 #include "esp_http_server.h"
+#include "js_storage.h"
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -106,6 +107,12 @@ int js_api_params_json(const char *name, char *buf, size_t cap);
 /** Apply a partial params patch ({"name":value,...}) to a named effect:
  *  persists to storage (for .bc scripts) and pushes the values live if it's
  *  the running effect. ESP_ERR_NOT_FOUND: no such effect;
- *  ESP_ERR_NOT_FINISHED: it could not be saved (storage full) and nothing
- *  changed; any other error: the effect could not be read. */
+ *  js_api_not_saved(): it could not be saved and nothing changed; any other
+ *  error: the effect could not be read. */
 esp_err_t js_api_apply_params(const char *name, const char *body, size_t len);
+
+/** True for JS_STORAGE_FULL and for a write that failed. */
+static inline bool js_api_not_saved(esp_err_t err)
+{
+    return err == ESP_ERR_NOT_FINISHED || err == JS_STORAGE_FULL;
+}

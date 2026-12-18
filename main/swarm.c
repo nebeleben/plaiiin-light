@@ -89,7 +89,8 @@ void light_api_get_persistent_mode(char *out, size_t out_len);
 // from a change made just before the start go out ahead of both.
 //
 // Two members changed at the same moment send snapshots that cross. Every
-// member then settles on one of the two, part by part: see swarm_order.h.
+// member then settles on one of the two, part by part: see swarm_order.h. The
+// same goes for two scenes started at the same moment (kinds 1 and 3).
 //
 // NOTE the HMAC-covered region INCLUDES the hop byte (offset 23) — a
 // relayer that flips hop 0->1 therefore MUST recompute the tag over the
@@ -239,9 +240,40 @@ static volatile uint32_t s_applied = 0;
 static volatile uint32_t s_rx_queue_full = 0;   // internal-only; not part of the public 4-counter API
 
 // Whose change counts when two members are changed at the same moment, for
-// each part of the snapshot (see swarm_order.h). Worker task only.
-enum { PART_CONTENT, PART_COLOR, PART_BRIGHTNESS, PART_POWER, PARTS };
-static swarm_order_t s_order[PARTS];
+// each part of the snapshot and for the scene (see swarm_order.h). Worker task
+// only. Numbered like the bits SWARM_CONTENT ... SWARM_SCENE.
+enum { PART_CONTENT, PART_COLOR, PART_BRIGHTNESS, PART_POWER, PARTS, PART_SCENE = PARTS, ORDERS };
+static swarm_order_t s_order[ORDERS];
+
+// What was changed here and not announced yet (bits SWARM_...), and how many
+// changes of each part are being made right now. Under s_ext_lock.
+static uint8_t s_mine;
+static uint8_t s_changing[ORDERS];
+
+// Scene starts of members that do not count: refused, or followed and then
+// replaced by another member's or our own. What such a start still has on the
+// way is void: its kind 3, and the first snapshot behind its kind 1, which
+// holds its look. With three lamps that snapshot used to put the look back on
+// a lamp that had gone on to the scene that counts. Both come right behind the
+// start: within a second and three sequence numbers, so that a new start of
+// the same scene on that member, or a change made there, is not taken for
+// them. Worker only.
+#define SW_SCENE_TAIL_MS  1000
+#define SW_SCENE_TAIL_SEQ 3
+typedef struct {
+    uint8_t origin[6];
+    char name[SW_MAX_NAME_LEN + 1];
+    uint32_t seq;      // of the packet that announced it
+    int64_t at_ms;
+    bool look_due;     // announced by a kind 1, and nothing of it has come since
+} scene_start_t;
+static scene_start_t s_void[4];
+static scene_start_t s_followed;    // the member's scene followed last
+
+#ifdef CONFIG_PLAIIIN_TIMED_SCENES
+static bool    s_scene_timed;      // the scene last announced is a timed one (s_timed_...)
+static int64_t s_run_start_ms;     // start time of the last timed start sent or followed
+#endif
 
 static swarm_dedupe_entry_t s_dedupe[SW_DEDUPE_SIZE];
 static uint32_t s_dedupe_clock = 0;   // logical LRU clock, worker-task-only
@@ -497,9 +529,23 @@ static bool swarm_dedupe_accept(const uint8_t mac[6], uint32_t seq)
 // brightness -> color -> mode/effect.
 // =============================================================================
 
-static void swarm_apply(const swarm_snapshot_t *pkt)
+static unsigned parts_mine(void);
+
+// Whether a part is left alone although the packet has a value for it: it is
+// being changed here by now, and the packet says nothing new about it (`same`)
+// or belongs to another scene than the one started here. order_heard() has
+// looked already, but applying the parts before this one took a while.
+static bool stays(unsigned same, unsigned part)
+{
+    unsigned mine = parts_mine();
+    return (mine & part) && ((same & part) || (mine & SWARM_SCENE));
+}
+
+// same: the parts (SWARM_...) whose value is the one the swarm had already.
+static void swarm_apply(const swarm_snapshot_t *pkt, unsigned same)
 {
     s_applying = true;
+    bool on = stays(same, SWARM_POWER) ? led_control_is_on() : pkt->on;
 
 #ifdef CONFIG_PLAIIIN_TIMED_SCENES
     // A running timeline sends no snapshots, so one arriving now is a change
@@ -507,20 +553,22 @@ static void swarm_apply(const swarm_snapshot_t *pkt)
     // through the path that keeps the run (and still ends a run whose scene
     // sets power). Otherwise a change of the look: applied as always below,
     // which ends the run.
-    if (scene_run_active() && pkt->on != led_control_is_on()) {
-        light_api_apply_power(pkt->on);
+    if (scene_run_active() && on != led_control_is_on()) {
+        light_api_apply_power(on);
         s_applying = false;
         return;
     }
 #endif
 
-    light_api_apply_power(pkt->on);
-    light_api_apply_brightness(pkt->brightness);
+    if (!stays(same, SWARM_POWER)) light_api_apply_power(on);
+    if (!stays(same, SWARM_BRIGHTNESS)) light_api_apply_brightness(pkt->brightness);
     // In js/frame mode this updates baseColor only (by design) — see
     // light_api_apply_color_solid's doc comment.
-    light_api_apply_color_solid(pkt->r, pkt->g, pkt->b);
+    if (!stays(same, SWARM_COLOR)) light_api_apply_color_solid(pkt->r, pkt->g, pkt->b);
 
-    if (pkt->mode == 1) {
+    if (stays(same, SWARM_CONTENT)) {
+        // an effect is being started here
+    } else if (pkt->mode == 1) {
         // js — a lamp in frame mode receiving js DOES switch (swarm wins).
         //
         // Review round 1 fixes:
@@ -545,7 +593,7 @@ static void swarm_apply(const swarm_snapshot_t *pkt)
         if (pkt->name[0]) {
             const char *cur = js_api_current_name();
             bool already_playing = js_api_is_running() && cur && strcmp(cur, pkt->name) == 0;
-            if (!already_playing && !pkt->on) {
+            if (!already_playing && !on) {
                 char selected[64] = {0};
                 config_get_str_or(CONFIG_KEY_CURRENT_JS, selected, sizeof(selected), "");
                 already_playing = strcmp(selected, pkt->name) == 0;   // already selected
@@ -614,19 +662,56 @@ static bool order_value(const swarm_snapshot_t *pkt, int part, char out[SWARM_OR
 }
 
 static void announce_state(void);
+static bool applying_here(void);
+
+void swarm_change_begin(unsigned parts)
+{
+    if (applying_here()) return;
+    taskENTER_CRITICAL(&s_ext_lock);
+    for (int i = 0; i < ORDERS; i++) if (parts & (1u << i)) s_changing[i]++;
+    taskEXIT_CRITICAL(&s_ext_lock);
+}
+
+void swarm_change_end(unsigned parts)
+{
+    if (applying_here()) return;
+    taskENTER_CRITICAL(&s_ext_lock);
+    for (int i = 0; i < ORDERS; i++) if ((parts & (1u << i)) && s_changing[i]) s_changing[i]--;
+    taskEXIT_CRITICAL(&s_ext_lock);
+}
+
+// The parts a member's packet must not put back: changed here and not
+// announced yet, or being changed right now.
+static unsigned parts_mine(void)
+{
+    taskENTER_CRITICAL(&s_ext_lock);
+    unsigned mine = s_mine;
+    for (int i = 0; i < ORDERS; i++) if (s_changing[i]) mine |= 1u << i;
+    taskEXIT_CRITICAL(&s_ext_lock);
+    return mine;
+}
 
 // A snapshot that crossed a change of our own, or another member's: the parts
 // where that change counts are set to what this lamp shows already, so that
 // applying the packet leaves them alone. A change of ours that crossed is
 // announced again, whichever counts: a member on older firmware took the one
-// it heard last.
-static void order_heard(swarm_snapshot_t *pkt, int64_t at_ms)
+// it heard last. What was changed here and is still to be announced stays too,
+// if the sender didn't change it; with a scene just started here in any case:
+// the scenes decide which look it is, not their parts (see scene_heard()).
+// Returns the parts that say nothing new, for swarm_apply().
+static unsigned order_heard(swarm_snapshot_t *pkt, int64_t at_ms)
 {
     bool again = false;
+    unsigned same = 0;
+    unsigned mine = parts_mine();
     char value[SWARM_ORDER_CAP];
     for (int part = 0; part < PARTS; part++) {
         if (!order_value(pkt, part, value)) continue;
-        swarm_order_result_t res = swarm_order_heard(&s_order[part], s_own_mac, pkt->origin, pkt->hop > 0, value, at_ms);
+        bool is_mine = mine & (1u << part);
+        if (strcmp(s_order[part].value, value) == 0) same |= 1u << part;
+        swarm_order_result_t res = SWARM_ORDER_KEEP;
+        if (!is_mine || !(mine & SWARM_SCENE))
+            res = swarm_order_heard(&s_order[part], s_own_mac, pkt->origin, pkt->hop > 0, is_mine, value, at_ms);
         if (res == SWARM_ORDER_FOLLOW_CROSSED || res == SWARM_ORDER_KEEP_OURS) again = true;
         if (res != SWARM_ORDER_KEEP && res != SWARM_ORDER_KEEP_OURS) continue;
         if (part == PART_CONTENT) pkt->mode = 2;
@@ -635,6 +720,7 @@ static void order_heard(swarm_snapshot_t *pkt, int64_t at_ms)
         else pkt->on = led_control_is_on();
     }
     if (again) announce_state();
+    return same;
 }
 
 static void swarm_relay(const swarm_rx_item_t *item, size_t hdr_len)
@@ -715,12 +801,60 @@ static void swarm_send_ext(uint8_t *buf, size_t off)
     swarm_send_own(buf, off + SW_HMAC_LEN);
 }
 
+// Whether a packet (its sequence number, its arrival) comes right behind `st`.
+static bool start_is(const scene_start_t *st, const uint8_t origin[6], uint32_t seq, int64_t now)
+{
+    return st->name[0] && now - st->at_ms < SW_SCENE_TAIL_MS && seq - st->seq <= SW_SCENE_TAIL_SEQ
+           && memcmp(st->origin, origin, SW_MAC_LEN) == 0;
+}
+
+static scene_start_t *void_start(const uint8_t origin[6], uint32_t seq, int64_t now)
+{
+    for (size_t i = 0; i < sizeof(s_void) / sizeof(s_void[0]); i++)
+        if (start_is(&s_void[i], origin, seq, now)) return &s_void[i];
+    return NULL;
+}
+
+// One entry for each member; the oldest makes way.
+static void void_add(const scene_start_t *st)
+{
+    scene_start_t *to = NULL;
+    for (size_t i = 0; i < sizeof(s_void) / sizeof(s_void[0]) && !to; i++)
+        if (memcmp(s_void[i].origin, st->origin, SW_MAC_LEN) == 0) to = &s_void[i];
+    if (!to) {
+        to = &s_void[0];
+        for (size_t i = 1; i < sizeof(s_void) / sizeof(s_void[0]); i++)
+            if (s_void[i].at_ms < to->at_ms) to = &s_void[i];
+    }
+    *to = *st;
+}
+
+// Another scene takes over from the one followed last.
+static void followed_is_void(int64_t now)
+{
+    if (s_followed.name[0] && now - s_followed.at_ms < SW_SCENE_TAIL_MS) void_add(&s_followed);
+    s_followed.name[0] = 0;
+}
+
+// Whether a snapshot only holds the look of a scene start that does not count.
+static bool void_look(const uint8_t origin[6], uint32_t seq, int64_t at_ms)
+{
+    if (start_is(&s_followed, origin, seq, at_ms)) s_followed.look_due = false;
+    scene_start_t *st = void_start(origin, seq, at_ms);
+    if (!st || !st->look_due) return false;
+    st->look_due = false;   // the next one is a change made later
+    return true;
+}
+
 // `name` "" announces "no scene" (the origin's scene ended).
 static void swarm_broadcast_scene(const char *name)
 {
     if (!s_member || !s_enabled) return;
     size_t n = strlen(name);
     if (n > SW_MAX_NAME_LEN) return;
+    int64_t now = esp_timer_get_time() / 1000;
+    if (name[0]) followed_is_void(now);
+    swarm_order_sent(&s_order[PART_SCENE], s_own_mac, true, name, now);
     uint8_t buf[SW_MAX_PACKET_LEN];
     size_t off = swarm_pack_ext_header(buf, swarm_next_seq());
     buf[off++] = SW_KIND_SCENE;
@@ -740,6 +874,7 @@ static void swarm_broadcast_timed(const char *name, int64_t start_ms, bool on)
     buf[off++] = SW_KIND_TIMED;
     buf[off++] = (uint8_t)n;
     memcpy(buf + off, name, n); off += n;
+    s_run_start_ms = start_ms;
     uint64_t t = start_ms > 0 ? (uint64_t)start_ms : 0;
     for (int i = 0; i < 8; i++) buf[off++] = (uint8_t)(t >> (8 * i));
     buf[off++] = on ? 1 : 0;
@@ -804,6 +939,73 @@ static void swarm_drop_run_end(void)
 }
 #endif
 
+// Whether a member's scene start (kind 1 or 3, at_ms: its arrival) is to be
+// followed. Two scenes started at the same moment on two members used to end
+// with the same look, but one lamp not knowing its scene, or with each lamp
+// in the other's.
+static bool scene_heard(const uint8_t origin[6], uint32_t seq, bool relayed, uint8_t kind, const char *name,
+                        int64_t at_ms)
+{
+    swarm_order_t *o = &s_order[PART_SCENE];
+    scene_start_t *gone = void_start(origin, seq, at_ms);
+    // Its kind 3 is the packet right behind its kind 1.
+    if (kind != SW_KIND_SCENE && gone && gone->look_due && seq == gone->seq + 1 && strcmp(gone->name, name) == 0) {
+        gone->look_due = false;   // a timed one: no snapshot follows
+        return false;
+    }
+    scene_start_t start = { .seq = seq, .at_ms = at_ms, .look_due = kind == SW_KIND_SCENE };
+    memcpy(start.origin, origin, SW_MAC_LEN);
+    snprintf(start.name, sizeof(start.name), "%s", name);
+
+    // A scene is being started here right now: it is announced in a moment,
+    // and the member then finds out which of the two counts.
+    taskENTER_CRITICAL(&s_ext_lock);
+    bool follow = s_changing[PART_SCENE] == 0 && (name[0] || !s_scene_pending);   // "" = its scene ended
+    taskEXIT_CRITICAL(&s_ext_lock);
+    if (follow) {
+        // Announced again by a member whose start counted, and shown already.
+        char current[SW_MAX_NAME_LEN + 1];
+        if (kind == SW_KIND_SCENE && name[0] && o->changed && at_ms - o->at_ms < 1000 && strcmp(o->value, name) == 0
+            && scene_api_current(current, sizeof(current)) && strcmp(current, name) == 0) return false;
+        swarm_order_result_t res = swarm_order_heard(o, s_own_mac, origin, relayed, false, name, at_ms);
+        follow = res == SWARM_ORDER_FOLLOW || res == SWARM_ORDER_FOLLOW_CROSSED;
+        if (res == SWARM_ORDER_KEEP_OURS) {   // a member that followed the other one comes back
+            taskENTER_CRITICAL(&s_ext_lock);
+            if (!s_scene_pending) {
+                snprintf(s_scene_name, sizeof(s_scene_name), "%.*s", SW_MAX_NAME_LEN, o->value);
+                s_scene_pending = true;
+#ifdef CONFIG_PLAIIIN_TIMED_SCENES
+                if (s_scene_timed && strcmp(s_timed_name, o->value) == 0) s_timed_pending = true;
+#endif
+            }
+            taskEXIT_CRITICAL(&s_ext_lock);
+        }
+    }
+    if (follow) {
+        if (memcmp(s_followed.origin, origin, SW_MAC_LEN) == 0) s_followed.name[0] = 0;
+        if (gone) gone->name[0] = 0;
+        followed_is_void(at_ms);
+        s_followed = start;
+        // Ours, if it is still to be announced, is void, and so are its parts.
+        // So is the snapshot that was to follow our own scene: sent now, it
+        // would hold the look of the scene followed here, and put that back
+        // on a member that has gone on to a newer one by then.
+        taskENTER_CRITICAL(&s_ext_lock);
+        s_scene_pending = false;
+#ifdef CONFIG_PLAIIIN_TIMED_SCENES
+        s_timed_pending = false;
+#endif
+        if (name[0]) {
+            if (s_mine & SWARM_SCENE) s_tx_pending = false;
+            s_mine = 0;
+        }
+        taskEXIT_CRITICAL(&s_ext_lock);
+    } else if (name[0]) {
+        void_add(&start);
+    }
+    return follow;
+}
+
 static void swarm_apply_scene(const char *name)
 {
 #ifdef CONFIG_PLAIIIN_TIMED_SCENES
@@ -840,6 +1042,10 @@ static void swarm_apply_timed(const char *name, const uint8_t *body)
     int64_t start_ms = t <= (uint64_t)INT64_MAX ? (int64_t)t : 0;
     bool on = (body[8] & 1) != 0;
     if (!scene_api_exists(name)) return;   // no scene of that name: left as it is
+    char running[SW_MAX_NAME_LEN + 1];
+    if (start_ms && start_ms == s_run_start_ms && scene_run_name(running, sizeof(running))
+        && strcmp(running, name) == 0) return;   // announced again: this very run
+    s_run_start_ms = start_ms;
     s_applying = true;
     const char *why = "";
     int st = scene_api_activate_swarm(name, true, start_ms, on, &why);
@@ -871,7 +1077,7 @@ static void swarm_apply_params(const char *effect, const uint8_t *p, size_t len)
     if (!json) return;
     s_applying = true;
     // Not found here: ignored. Not saved (storage full): followed all the same.
-    if (js_api_apply_params(effect, json, strlen(json)) == ESP_ERR_NOT_FINISHED) js_api_params_live(effect, json);
+    if (js_api_not_saved(js_api_apply_params(effect, json, strlen(json)))) js_api_params_live(effect, json);
     s_applying = false;
     free(json);
 }
@@ -913,7 +1119,11 @@ static void swarm_handle_rx_ext(const swarm_rx_item_t *item)
     char name[SW_MAX_NAME_LEN + 1];
     memcpy(name, d + name_at, nlen);
     name[nlen] = 0;
-    if (kind == SW_KIND_SCENE) {
+    // A scene start here waits until this one is done, and the other way round.
+    if (kind != SW_KIND_PARAMS) scene_api_lock();
+    if (kind != SW_KIND_PARAMS && !scene_heard(origin, seq, hop > 0, kind, name, item->at_ms)) {
+        // not followed, but passed on
+    } else if (kind == SW_KIND_SCENE) {
         swarm_apply_scene(name);
 #ifdef CONFIG_PLAIIIN_TIMED_SCENES
     } else if (kind == SW_KIND_TIMED) {
@@ -922,6 +1132,7 @@ static void swarm_handle_rx_ext(const swarm_rx_item_t *item)
     } else {
         swarm_apply_params(name, d + name_at + nlen, hdr_len - (name_at + nlen));
     }
+    if (kind != SW_KIND_PARAMS) scene_api_unlock();
     s_applied++;
 
     if (hop == 0) swarm_relay(item, hdr_len);
@@ -967,8 +1178,10 @@ static void swarm_handle_rx(const swarm_rx_item_t *item)
     }
     s_late_left = 0;   // a peer has spoken since: no late copy of ours
 
-    order_heard(&pkt, item->at_ms);
-    swarm_apply(&pkt);
+    if (!void_look(pkt.origin, pkt.seq, item->at_ms)) {
+        unsigned same = order_heard(&pkt, item->at_ms);
+        swarm_apply(&pkt, same);
+    }
     s_applied++;
 
     // Relay exactly once: hop==0 -> rebroadcast hop=1; never relay hop==1.
@@ -985,6 +1198,12 @@ static void swarm_handle_rx(const swarm_rx_item_t *item)
 static void swarm_broadcast_snapshot(void)
 {
     if (!s_member || !s_enabled) return;
+
+    // Before the state is read: a change made from here on is announced again.
+    taskENTER_CRITICAL(&s_ext_lock);
+    unsigned mine = s_mine;
+    s_mine = 0;
+    taskEXIT_CRITICAL(&s_ext_lock);
 
     bool on = led_control_is_on();
     uint8_t r = 0, g = 0, b = 0;
@@ -1022,7 +1241,7 @@ static void swarm_broadcast_snapshot(void)
     char value[SWARM_ORDER_CAP];
     for (int part = 0; part < PARTS; part++)
         if (order_value(&sent, part, value))
-            swarm_order_sent(&s_order[part], s_own_mac, value, esp_timer_get_time() / 1000);
+            swarm_order_sent(&s_order[part], s_own_mac, mine & (1u << part), value, esp_timer_get_time() / 1000);
 
     uint32_t seq = swarm_next_seq();
     uint8_t buf[SW_MAX_PACKET_LEN];
@@ -1083,6 +1302,9 @@ static void worker_end(void)
 #endif
     s_late_left = 0;
     memset(s_order, 0, sizeof(s_order));
+    memset(s_void, 0, sizeof(s_void));
+    s_followed.name[0] = 0;
+    s_mine = 0;
     vQueueDelete(s_rx_queue);
     s_rx_queue = NULL;
     s_worker_task_handle = NULL;
@@ -1167,6 +1389,7 @@ static void swarm_worker_task(void *arg)
             int64_t start_ms = s_timed_start_ms;
             bool on = s_timed_on;
             s_timed_pending = false;
+            s_mine &= (uint8_t)~SWARM_SCENE;   // no snapshot follows that would clear it
             taskEXIT_CRITICAL(&s_ext_lock);
             swarm_broadcast_timed(name, start_ms, on);
         }
@@ -1400,10 +1623,13 @@ static bool applying_here(void)
     return s_applying && xTaskGetCurrentTaskHandle() == s_worker_task_handle;
 }
 
-void swarm_notify_state(void)
+void swarm_notify_state(unsigned parts)
 {
     if (!s_member || !s_enabled) return;
     if (applying_here()) return;
+    taskENTER_CRITICAL(&s_ext_lock);
+    s_mine |= (uint8_t)parts;
+    taskEXIT_CRITICAL(&s_ext_lock);
     announce_state();
 }
 
@@ -1425,6 +1651,10 @@ void swarm_notify_scene(const char *name)
     taskENTER_CRITICAL(&s_ext_lock);
     snprintf(s_scene_name, sizeof(s_scene_name), "%s", name);
     s_scene_pending = true;
+    s_mine |= SWARM_SCENE;
+#ifdef CONFIG_PLAIIIN_TIMED_SCENES
+    s_scene_timed = false;   // swarm_notify_timed() follows if it is one
+#endif
     taskEXIT_CRITICAL(&s_ext_lock);
 }
 
@@ -1459,6 +1689,7 @@ void swarm_notify_timed(const char *name, int64_t start_at_ms, bool on)
     s_timed_start_ms = start_at_ms;
     s_timed_on = on;
     s_timed_pending = true;
+    s_scene_timed = true;
     taskEXIT_CRITICAL(&s_ext_lock);
     // The run that ended was replaced by this start: a snapshot asked for by
     // that end alone would reach members already waiting for this start and

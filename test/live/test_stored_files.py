@@ -233,7 +233,10 @@ def test_a_failed_write_changes_nothing(lamp, clean):
 
     count = 0
     last = None
-    for size in (40000, 6000):
+    # Down to a small size: what is given back below must be less than the
+    # walk towards full takes (the lamp keeps a reserve, and a 40 KB effect
+    # given back would leave the storage far from full).
+    for size in (40000, 6000, 1500):
         while _put_effect(lamp, f"{FILL}{count}", size).status_code == 200:
             last = f"{FILL}{count}"
             count += 1

@@ -22,7 +22,8 @@ esp_err_t frame_store_save(int w, int h, const uint8_t *rgb, size_t len)
                       (uint8_t)(w & 0xFF), (uint8_t)((w >> 8) & 0xFF),
                       (uint8_t)(h & 0xFF), (uint8_t)((h >> 8) & 0xFF)};
     // Whole or not at all: a write that fails leaves the stored frame as it was.
-    if (js_storage_put_file(FRAME_PATH, hdr, sizeof(hdr), rgb, len) != ESP_OK) return ESP_FAIL;
+    esp_err_t err = js_storage_put_file(FRAME_PATH, hdr, sizeof(hdr), rgb, len, true);
+    if (err != ESP_OK) return err;
     ESP_LOGI(TAG, "Saved %dx%d frame (%u B)", w, h, (unsigned)len);
     return ESP_OK;
 }

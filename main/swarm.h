@@ -63,12 +63,27 @@ void swarm_get_id(char *out, size_t len);
 
 int swarm_get_channel(void);
 
-/** Cheap, callable from any task (HTTP handler, BLE, MQTT, buttons): marks
- *  local state dirty so the worker task broadcasts a fresh snapshot ~100 ms
- *  from now (coalescing rapid successive calls into one broadcast). No-op
- *  when not an active member, and on the worker task while it applies a
+/** The parts of a lamp's state that change on their own. */
+#define SWARM_CONTENT     (1u << 0)   // effect or mode
+#define SWARM_COLOR       (1u << 1)
+#define SWARM_BRIGHTNESS  (1u << 2)
+#define SWARM_POWER       (1u << 3)
+#define SWARM_SCENE       (1u << 4)   // which scene is current
+
+/** Around every change made here, from before the first thing is set (an
+ *  effect's start takes 0.1 to 0.3 s): a member's packet arriving in between
+ *  must not put the old state of these parts back. Always in pairs, also when
+ *  the change fails; they nest. swarm_notify_state() or _scene() comes before
+ *  the end. */
+void swarm_change_begin(unsigned parts);
+void swarm_change_end(unsigned parts);
+
+/** Cheap, callable from any task (HTTP handler, BLE, MQTT, buttons): `parts`
+ *  (SWARM_...) were changed here, the worker task broadcasts a fresh snapshot
+ *  ~100 ms from now (coalescing rapid successive calls into one broadcast).
+ *  No-op when not an active member, and on the worker task while it applies a
  *  received packet (a change made on any other task meanwhile is still sent). */
-void swarm_notify_state(void);
+void swarm_notify_state(unsigned parts);
 
 /** Announce that scene `name` was just activated here (2.7.0, "PLSW" v2
  *  scene packet): every peer that has a scene of that name activates its own

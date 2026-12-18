@@ -14,15 +14,17 @@ static void change(swarm_order_t *o, const uint8_t mac[6], const char *value, in
     o->changed = true;
 }
 
-void swarm_order_sent(swarm_order_t *o, const uint8_t own[6], const char *value, int64_t now_ms)
+void swarm_order_sent(swarm_order_t *o, const uint8_t own[6], bool mine, const char *value, int64_t now_ms)
 {
+    if (!o->value[0] && !mine) snprintf(o->value, sizeof(o->value), "%s", value);
     if (strcmp(o->value, value) != 0) change(o, own, value, now_ms, false);
 }
 
 swarm_order_result_t swarm_order_heard(swarm_order_t *o, const uint8_t own[6], const uint8_t origin[6],
-                                       bool relayed, const char *value, int64_t at_ms)
+                                       bool relayed, bool mine, const char *value, int64_t at_ms)
 {
-    if (strcmp(o->value, value) == 0) return SWARM_ORDER_FOLLOW;
+    if (mine && !o->value[0]) snprintf(o->value, sizeof(o->value), "%s", value);   // the first heard of it
+    if (strcmp(o->value, value) == 0) return mine ? SWARM_ORDER_KEEP : SWARM_ORDER_FOLLOW;
     int64_t window = relayed ? SWARM_ORDER_RELAY_MS : SWARM_ORDER_MS;
     int rank = memcmp(origin, o->mac, sizeof(o->mac));   // 0: that lamp's next change
     bool crossed = o->changed && rank != 0 && at_ms - o->at_ms < window;

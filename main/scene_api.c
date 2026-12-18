@@ -46,6 +46,8 @@
 #include "cJSON.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -254,6 +256,7 @@ static int show_image(const char *name, const char **why)
     }
     esp_err_t err = frame_store_save(w, h, buf, len);
     free(buf);
+    if (err == JS_STORAGE_FULL) { *why = JS_STORAGE_FULL_MSG; return 507; }
     if (err != ESP_OK) { *why = "frame write failed"; return 500; }
     if (light_api_apply_mode("frame") != 0) { *why = "mode apply failed"; return 500; }
     config_store_set_str(CONFIG_KEY_CUR_IMAGE, name);
@@ -284,7 +287,7 @@ static int apply_scene(const cJSON *doc, uint8_t cap, bool want_on, const char *
             char *pj = cJSON_PrintUnformatted(params);
             // Storage full: the scene still shows as it should, its tunes just
             // don't last beyond it.
-            if (pj && js_api_apply_params(script->valuestring, pj, strlen(pj)) == ESP_ERR_NOT_FINISHED)
+            if (pj && js_api_not_saved(js_api_apply_params(script->valuestring, pj, strlen(pj))))
                 js_api_params_live(script->valuestring, pj);
             free(pj);
         }
@@ -423,6 +426,18 @@ bool scene_api_exists(const char *name)
     return true;
 }
 
+// One scene start at a time: two at once (a request here, a member's packet on
+// the swarm task) mixed their looks, and the lamp named one scene and showed
+// the other. Taken before the player's lock and the stage lock. Not by the
+// player's own delayed start: a start that holds this one may wait for the
+// player.
+static StaticSemaphore_t s_start_lock_mem;
+static SemaphoreHandle_t s_start_lock;
+
+void scene_api_init(void)   { s_start_lock = xSemaphoreCreateRecursiveMutexStatic(&s_start_lock_mem); }
+void scene_api_lock(void)   { if (s_start_lock) xSemaphoreTakeRecursive(s_start_lock, portMAX_DELAY); }
+void scene_api_unlock(void) { if (s_start_lock) xSemaphoreGiveRecursive(s_start_lock); }
+
 static uint8_t cap_of(const scene_run_opts_t *opts)
 {
     return opts->brightness_cap >= 0 && opts->brightness_cap < 255 ? (uint8_t)opts->brightness_cap : 255;
@@ -501,17 +516,33 @@ static bool has_clock(void)
 static int activate_plain(const char *name, const cJSON *doc, uint8_t cap, bool on, const char **why)
 {
     bool ended = scene_run_active();
+    swarm_change_begin(SWARM_SCENE);
     scene_run_stop();   // a plain scene takes over
     int st = apply_scene(doc, cap, on, why);
     if (st == 0) announce(name);
     else if (ended) cur_set(NULL);   // the run is over: no scene is current
+    swarm_change_end(SWARM_SCENE);
     return st;
 }
 
 // opts: the HTTP body's startAt and "on" and the request's brightness cap;
 // info: the answer's timed, clock and power.
+static int activate_one(const char *name, const scene_run_opts_t *opts, scene_kind_t only,
+                        scene_run_info_t *info, const char **why);
+
 static int activate(const char *name, const scene_run_opts_t *opts, scene_kind_t only,
                     scene_run_info_t *info, const char **why)
+{
+    swarm_change_begin(SWARM_SCENE);
+    scene_api_lock();
+    int st = activate_one(name, opts, only, info, why);
+    scene_api_unlock();
+    swarm_change_end(SWARM_SCENE);
+    return st;
+}
+
+static int activate_one(const char *name, const scene_run_opts_t *opts, scene_kind_t only,
+                        scene_run_info_t *info, const char **why)
 {
     char *json = NULL;
     if (scene_store_read(name, &json, NULL) != ESP_OK) { *why = "no such scene"; return 404; }
@@ -764,6 +795,7 @@ static esp_err_t scene_put_handler(httpd_req_t *req)
     esp_err_t err = scene_store_write(name, norm, strlen(norm));
     free(norm);
     if (err == ESP_ERR_NO_MEM) return send_err_json(req, 507, "scene limit reached");
+    if (err == JS_STORAGE_FULL) return send_err_json(req, 507, JS_STORAGE_FULL_MSG);
     if (err != ESP_OK)         return send_err_json(req, 500, "write failed");
     end_run_of(name);
     httpd_resp_set_type(req, "application/json");
@@ -833,6 +865,7 @@ static esp_err_t scene_post_handler(httpd_req_t *req)
         esp_err_t err = scene_store_write(name, json, strlen(json));
         free(json);
         if (err == ESP_ERR_NO_MEM) { cJSON_Delete(doc); return send_err_json(req, 507, "scene limit reached"); }
+        if (err == JS_STORAGE_FULL) { cJSON_Delete(doc); return send_err_json(req, 507, JS_STORAGE_FULL_MSG); }
         if (err != ESP_OK)         { cJSON_Delete(doc); return send_err_json(req, 500, "write failed"); }
         end_run_of(name);
         cJSON *root = cJSON_CreateObject();

@@ -17,9 +17,8 @@ import time
 import pytest
 import requests
 
-from conftest import LampClient
+from conftest import paired
 
-TIMEOUT = 10
 NAME = "sw-timed"
 # After a change on one lamp the test asks neither lamp anything for this
 # long: the packets it causes go out within ~150 ms.
@@ -31,18 +30,8 @@ def lamp2():
     host = os.environ.get("LAMP_HOST2")
     if not host or not os.environ.get("LAMP_HOST"):
         pytest.skip("LAMP_HOST and LAMP_HOST2 not set")
-    base = f"http://{host}"
-    state = requests.get(base + "/api/pair", timeout=TIMEOUT).json()
-    assert state.get("mode") == "unpaired", f"second test lamp must be unpaired, got {state}"
-    r = requests.post(base + "/api/pair", timeout=TIMEOUT)
-    r.raise_for_status()
-    token = r.json()["token"]
-    try:
-        yield LampClient(host, token)
-    finally:
-        r = requests.delete(base + "/api/pair", headers={"Authorization": f"Bearer {token}"},
-                            timeout=TIMEOUT)
-        assert r.ok, f"unpair failed: {r.status_code} {r.text}"
+    with paired(host) as client:
+        yield client
 
 
 def _state(lamp):

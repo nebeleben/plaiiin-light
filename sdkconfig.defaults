@@ -66,11 +66,11 @@ CONFIG_PLAIIIN_BTN_PREV_PIN=-1
 # about one time in five, a 4 KB scene now and then. 64 is every block of the
 # storage partition (0x40000): one pass through all of it. That is as much as
 # the clean-up can do, but not everything: a pass can't recover every deleted
-# page (see usable_bytes() in main/js_storage.c), so a write can still be
-# refused while deleted data takes up space. /api/storage reports as free only
-# what a pass can hand out. The price of 64 is time when the storage is full:
-# a refused write takes the whole pass first, 3 to 7 s on an ESP32-C5 and 6 to
-# 13 s on an ESP32, and the lamp doesn't answer HTTP during it.
+# page (see usable_pages() in main/js_storage.c). The price of 64 is time when
+# the storage is full: a write that doesn't fit takes the whole pass first, 3
+# to 7 s on an ESP32-C5 and 6 to 13 s on an ESP32, and the lamp doesn't answer
+# HTTP during it. So js_storage.c works out beforehand whether a write fits
+# (has_room()) and refuses it at once if not, with 24 KB kept in reserve.
 CONFIG_SPIFFS_GC_MAX_RUNS=64
 
 # Pixel grouping & orientation defaults. Profiles override these per device,

@@ -147,6 +147,7 @@ static void on_fade_complete(bool was_off)
 static void apply_power(bool on, bool mirror)
 {
     scene_run_user_change(SCENE_RUN_POWER);
+    if (mirror) swarm_change_begin(SWARM_POWER);   // switching on may start an effect
     // Remember the user's choice so a reboot/power-loss restores it (main.c).
     persist_power(on);
 
@@ -179,7 +180,8 @@ static void apply_power(bool on, bool mirror)
         led_control_power(on);
     }
     mqtt_client_publish_state();
-    if (mirror) swarm_notify_state();   // PlanV3 V2.5 — mirror to swarm (no-op if not an active member)
+    if (mirror) swarm_notify_state(SWARM_POWER);   // PlanV3 V2.5 — mirror to swarm (no-op if not an active member)
+    if (mirror) swarm_change_end(SWARM_POWER);
 }
 
 void light_api_apply_power(bool on)
@@ -222,6 +224,7 @@ static void repaint_base_color(void)
 void light_api_apply_color_solid(uint8_t r, uint8_t g, uint8_t b)
 {
     scene_run_user_change(SCENE_RUN_LOOK);
+    swarm_change_begin(SWARM_COLOR);
     char mode[16] = {0};
     get_persistent_mode(mode, sizeof(mode));
     bool content_mode = (strcmp(mode, "js") == 0) || (strcmp(mode, "frame") == 0);
@@ -231,7 +234,8 @@ void light_api_apply_color_solid(uint8_t r, uint8_t g, uint8_t b)
     js_player_set_base_color(r, g, b);
     int32_t packed = ((int32_t)r << 16) | ((int32_t)g << 8) | (int32_t)b;
     schedule_basecolor_persist(packed);
-    swarm_notify_state();   // PlanV3 V2.5 — mirror to swarm (no-op if not an active member)
+    swarm_notify_state(SWARM_COLOR);   // PlanV3 V2.5 — mirror to swarm (no-op if not an active member)
+    swarm_change_end(SWARM_COLOR);
 }
 
 // Brightness is a global LED-driver setting, not a per-mode one, so there's no
@@ -242,10 +246,14 @@ void light_api_apply_brightness(uint8_t value)
     scene_run_user_change(SCENE_RUN_LOOK);
     // AI key with a brightness cap (only on the httpd task that authorised it).
     value = pairing_clamp_brightness(value);
+    swarm_change_begin(SWARM_BRIGHTNESS);
     led_control_set_brightness(value);
     mqtt_client_publish_state();
-    swarm_notify_state();   // PlanV3 V2.5 — mirror to swarm (no-op if not an active member)
+    swarm_notify_state(SWARM_BRIGHTNESS);   // PlanV3 V2.5 — mirror to swarm (no-op if not an active member)
+    swarm_change_end(SWARM_BRIGHTNESS);
 }
+
+static int apply_mode(const char *mode);
 
 int light_api_apply_mode(const char *mode)
 {
@@ -253,13 +261,21 @@ int light_api_apply_mode(const char *mode)
     if (strcmp(mode, "api") && strcmp(mode, "js") && strcmp(mode, "frame") && strcmp(mode, "stream"))
         return -1;   // a bad mode changes nothing, a running timed scene included
     scene_run_user_change(SCENE_RUN_LOOK);
+    swarm_change_begin(SWARM_CONTENT);
+    int st = apply_mode(mode);
+    swarm_change_end(SWARM_CONTENT);
+    return st;
+}
+
+static int apply_mode(const char *mode)
+{
     if (strcmp(mode, "api") == 0) {
         ws_server_set_mode(LAMP_MODE_API);
         js_api_stop();   /* stops either runtime; also clears current_name */
         config_store_set_str(CONFIG_KEY_LAMP_MODE, "api");
         repaint_base_color();
         mqtt_client_publish_state();
-        swarm_notify_state();   // PlanV3 V2.5 — mirror to swarm (no-op if not an active member)
+        swarm_notify_state(SWARM_CONTENT);   // PlanV3 V2.5 — mirror to swarm (no-op if not an active member)
         return 0;
     }
     if (strcmp(mode, "js") == 0) {
@@ -267,7 +283,7 @@ int light_api_apply_mode(const char *mode)
         config_store_set_str(CONFIG_KEY_LAMP_MODE, "js");
         if (led_control_is_on()) (void)js_api_play_selected();
         mqtt_client_publish_state();
-        swarm_notify_state();   // PlanV3 V2.5 — mirror to swarm (no-op if not an active member)
+        swarm_notify_state(SWARM_CONTENT);   // PlanV3 V2.5 — mirror to swarm (no-op if not an active member)
         return 0;
     }
     if (strcmp(mode, "frame") == 0) {
@@ -276,7 +292,7 @@ int light_api_apply_mode(const char *mode)
         config_store_set_str(CONFIG_KEY_LAMP_MODE, "frame");
         if (led_control_is_on()) (void)frame_store_display();
         mqtt_client_publish_state();
-        swarm_notify_state();   // PlanV3 V2.5 — mirror to swarm (no-op if not an active member;
+        swarm_notify_state(SWARM_CONTENT);   // PlanV3 V2.5 — mirror to swarm (no-op if not an active member;
                                  // the packet format has no "frame" wire value — see swarm.c)
         return 0;
     }
@@ -284,7 +300,7 @@ int light_api_apply_mode(const char *mode)
         js_api_stop();
         ws_server_set_mode(LAMP_MODE_STREAM);
         mqtt_client_publish_state();
-        swarm_notify_state();   // PlanV3 V2.5 — mirror to swarm (no-op if not an active member)
+        swarm_notify_state(SWARM_CONTENT);   // PlanV3 V2.5 — mirror to swarm (no-op if not an active member)
         return 0;
     }
     return -1;
@@ -497,6 +513,7 @@ static esp_err_t color_handler(httpd_req_t *req)
     // user has stopped moving for ~1 s.
     if (idx > 0) {
         uint8_t r = colors[0].r, g = colors[0].g, b = colors[0].b;
+        swarm_change_begin(SWARM_COLOR);
         js_player_set_base_color(r, g, b);
         int32_t packed = ((int32_t)r << 16) | ((int32_t)g << 8) | (int32_t)b;
         schedule_basecolor_persist(packed);
@@ -507,7 +524,8 @@ static esp_err_t color_handler(httpd_req_t *req)
         // so it covers BOTH branches above: the plain array-paint case and
         // the js/frame content_mode case, since baseColor changed in every
         // idx>0 case regardless of whether led_control_set_all() ran.
-        swarm_notify_state();
+        swarm_notify_state(SWARM_COLOR);
+        swarm_change_end(SWARM_COLOR);
     }
 
     free(colors);
@@ -552,6 +570,11 @@ static esp_err_t frame_post_handler(httpd_req_t *req)
     }
     esp_err_t err = frame_store_save(w, h, buf, want);
     free(buf);
+    if (err == JS_STORAGE_FULL) {
+        httpd_resp_set_status(req, "507 Insufficient Storage");
+        httpd_resp_sendstr(req, JS_STORAGE_FULL_MSG);
+        return ESP_OK;
+    }
     if (err != ESP_OK) { httpd_resp_send_500(req); return ESP_OK; }
     char mode[16] = {0};
     get_persistent_mode(mode, sizeof(mode));

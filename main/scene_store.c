@@ -61,7 +61,8 @@ esp_err_t scene_store_write(const char *name, const char *json, size_t len)
     full_path(name, path, sizeof(path));
     SCENE_RUN_COUNT_FILE_WRITE();
     // Whole or not at all: a write that fails leaves the stored scene as it was.
-    if (js_storage_put_file(path, json, len, NULL, 0) != ESP_OK) return ESP_FAIL;
+    esp_err_t err = js_storage_put_file(path, json, len, NULL, 0, false);
+    if (err != ESP_OK) return err;
     ESP_LOGI(TAG, "saved scene '%s' (%u B)", name, (unsigned)len);
     return ESP_OK;
 }

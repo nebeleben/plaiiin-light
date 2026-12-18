@@ -101,6 +101,7 @@ static esp_err_t send_err_json(httpd_req_t *req, int status, const char *msg)
     httpd_resp_set_status(req, status == 404 ? "404 Not Found"
                               : status == 400 ? "400 Bad Request"
                               : status == 409 ? "409 Conflict"
+                              : status == 507 ? "507 Insufficient Storage"
                               : "500 Internal Server Error");
     httpd_resp_set_type(req, "application/json");
     char resp[192];
@@ -317,8 +318,8 @@ int js_api_params_json(const char *name, char *buf, size_t cap)
 
 // Saves a params patch to the effect (its .bc, or NVS for a hardcoded one);
 // `live` also pushes it into the running effect and announces it to the swarm.
-// ESP_ERR_NOT_FINISHED: it could not be written (storage full), and nothing
-// changed, neither what is stored nor what plays.
+// js_api_not_saved(): it could not be written, and nothing changed, neither
+// what is stored nor what plays.
 static esp_err_t apply_params(const char *name, const char *body, size_t len, bool live)
 {
     if (!name || !name[0]) return ESP_ERR_NOT_FOUND;
@@ -339,12 +340,13 @@ static esp_err_t apply_params(const char *name, const char *body, size_t len, bo
             int n_bc = 0;
             uint8_t *out_bc = serialize_program(prog, &n_bc);
             if (!out_bc) err = ESP_ERR_NO_MEM;
-            else if (n_bc <= 0 || js_storage_write_bc(name, out_bc, (size_t)n_bc) != ESP_OK) err = ESP_ERR_NOT_FINISHED;
+            else if (n_bc > 0) err = js_storage_write_bc(name, out_bc, (size_t)n_bc);
+            if (err == ESP_FAIL || (out_bc && n_bc <= 0)) err = ESP_ERR_NOT_FINISHED;
             free(out_bc);
         }
         free(prog);
     }
-    if (err == ESP_ERR_NOT_FINISHED) ESP_LOGW(TAG, "tunes of '%s' not saved", name);
+    if (js_api_not_saved(err)) ESP_LOGW(TAG, "tunes of '%s' not saved", name);
     if (err != ESP_OK || !live) return err;
     /* Into the running player if it's playing this script; a hardcoded
      * effect reads its values every frame. */
@@ -495,7 +497,7 @@ int js_api_write_script(const char *name, const char *body, size_t len,
     free(bc);
     if (err != ESP_OK) {
         if (err_buf && err_len) {
-            snprintf(err_buf, err_len, "%s",
+            snprintf(err_buf, err_len, "%s", err == JS_STORAGE_FULL ? JS_STORAGE_FULL_MSG :
                      err == ESP_ERR_NOT_FINISHED ? "write .bc failed" : "write .js failed");
         }
         return 0;
@@ -536,6 +538,7 @@ static esp_err_t write_handler(httpd_req_t *req)
         case ESP_ERR_NOT_FOUND:        return send_err_json(req, 404, "not found");
         case ESP_ERR_NO_MEM:           return send_err_json(req, 500, "oom");
         case ESP_ERR_INVALID_RESPONSE: return send_err_json(req, 500, "load failed");
+        case JS_STORAGE_FULL:          return send_err_json(req, 507, JS_STORAGE_FULL_MSG);
         case ESP_ERR_NOT_FINISHED:     return send_err_json(req, 500, "tunes not saved");
         default:                       return send_err_json(req, 500, "read failed");
         }
@@ -552,7 +555,8 @@ static esp_err_t write_handler(httpd_req_t *req)
     if (!ok) {
         bool is_validation = strncmp(errbuf, "compile", 7) == 0 || strncmp(errbuf, "validation", 10) == 0
                           || strcmp(errbuf, BAD_NAME) == 0;
-        return send_err_json(req, is_validation ? 400 : 500, errbuf);
+        bool full = strcmp(errbuf, JS_STORAGE_FULL_MSG) == 0;
+        return send_err_json(req, is_validation ? 400 : full ? 507 : 500, errbuf);
     }
     httpd_resp_set_type(req, "application/json");
     char resp[96];
@@ -681,7 +685,7 @@ static esp_err_t play_locked(const char *name, int fps, bool autoswitch)
         if (!hc && !js_storage_exists(name)) return ESP_ERR_NOT_FOUND;
         halt_locked();
         config_store_set_str(CONFIG_KEY_CURRENT_JS, name);
-        swarm_notify_state();
+        swarm_notify_state(SWARM_CONTENT);
         return ESP_OK;
     }
 
@@ -694,7 +698,7 @@ static esp_err_t play_locked(const char *name, int fps, bool autoswitch)
         // PlanV3 V2.5 — covers js_api_play/play_next/play_prev's success
         // path (all funnel through here); no-op if not an active swarm
         // member, or while applying a received swarm snapshot.
-        swarm_notify_state();
+        swarm_notify_state(SWARM_CONTENT);
         return ESP_OK;
     }
 
@@ -732,7 +736,7 @@ static esp_err_t play_locked(const char *name, int fps, bool autoswitch)
     err = js_player_start(NULL, fps);
     if (err != ESP_OK) return err;
     config_store_set_str(CONFIG_KEY_CURRENT_JS, name);
-    swarm_notify_state();   // PlanV3 V2.5 — see the hardcoded-effect branch above
+    swarm_notify_state(SWARM_CONTENT);   // PlanV3 V2.5 — see the hardcoded-effect branch above
     return ESP_OK;
 }
 
@@ -740,9 +744,11 @@ esp_err_t js_api_play_ex(const char *name, int fps, bool autoswitch)
 {
     scene_run_user_change(SCENE_RUN_LOOK);
     if (!name || !name[0]) return ESP_ERR_INVALID_ARG;
+    swarm_change_begin(SWARM_CONTENT);
     stage_lock();
     esp_err_t err = play_locked(name, fps, autoswitch);
     stage_unlock();
+    swarm_change_end(SWARM_CONTENT);
     return err;
 }
 

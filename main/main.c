@@ -11,6 +11,7 @@
 #include "plbc.h"
 #include <stdlib.h>
 #include "js_api.h"
+#include "scene_api.h"
 #include "scene_run.h"
 #include "mdns_service.h"
 #include "bt_service.h"
@@ -398,6 +399,7 @@ void app_main(void)
     }
     js_player_init();
     js_api_init();
+    scene_api_init();
     scene_run_init();   // the timed-scene player: idle until a timed scene is activated
 
     // Phase 29 — load the wormhole render mode + per-ring config. Applies the

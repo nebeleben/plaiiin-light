@@ -4,6 +4,12 @@
 #include <stdbool.h>
 #include <stddef.h>
 
+/** The answer of every write below when there is no room for it: given at
+ *  once, with nothing written. 24 KB are kept back from effects, scenes and
+ *  images, see has_room() in js_storage.c. */
+#define JS_STORAGE_FULL      ((esp_err_t)0x5f01)
+#define JS_STORAGE_FULL_MSG  "storage full: delete an effect, scene or image first"
+
 /** Mounts the storage SPIFFS partition and exposes JS CRUD helpers. */
 esp_err_t js_storage_init(void);
 
@@ -38,12 +44,13 @@ esp_err_t js_storage_remove(const char *name);
 /** Stores a file of the storage that is not an effect (a scene, the drawn
  *  frame, an image, an image label) under its full path, e.g.
  *  "/storage/frame.bin": head, then body (body may be NULL). Overwrites if it
- *  exists. The bytes go to a working file first, which then takes the place
+ *  exists. may_use_reserve: for what the lamp needs in everyday use, not for
+ *  what people store. The bytes go to a working file first, which then takes the place
  *  of the stored one, so if the write fails the stored file is unchanged and
  *  a new path stays unused. Never write such a file with fopen("wb"): that
  *  empties the stored file before the write can fail. */
 esp_err_t js_storage_put_file(const char *path, const void *head, size_t head_len,
-                              const void *body, size_t body_len);
+                              const void *body, size_t body_len, bool may_use_reserve);
 
 /** Held by everything that reads, lists or removes files of the storage, from
  *  before the file or directory is opened until it is closed. A write
@@ -83,8 +90,8 @@ bool js_storage_bc_current(const char *name);
 int js_storage_collect_sorted(char (*out)[64], int max_names);
 
 /** Returns the storage's usage in bytes. used: what the stored files take.
- *  free_out: what a write can really get. That is less than total minus
+ *  free_out: what can be stored in addition. That is less than total minus
  *  used, because the file system can't hand out all the space of deleted
- *  data again (see usable_bytes() in js_storage.c). file_count counts only
- *  *.js entries in the root. */
+ *  data again (see usable_pages() in js_storage.c), and 24 KB are kept back.
+ *  file_count counts only *.js entries in the root. */
 esp_err_t js_storage_info(size_t *total, size_t *used, size_t *free_out, size_t *file_count);

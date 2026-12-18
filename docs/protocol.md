@@ -148,7 +148,7 @@ written with `PUT` is still honoured, for integrations that want a deliberate
 |---|---|---|---|
 | GET    | `/api/scenes`                  | user    | `{scenes:[{name, scene}]}` — every scene with its document (sent in chunks, one document at a time; a corrupt file is skipped). |
 | GET    | `/api/scenes/<name>`           | user    | The document. |
-| PUT    | `/api/scenes/<name>`           | creator | The document (validated, overwrites; at most 4096 bytes). `507` at the cap. A timeline in the document is checked too (see below); `503` `out of memory` when the lamp has no memory free to check it (nothing is stored; try again). |
+| PUT    | `/api/scenes/<name>`           | creator | The document (validated, overwrites; at most 4096 bytes). `507` at the cap, and when the storage is full. A timeline in the document is checked too (see below); `503` `out of memory` when the lamp has no memory free to check it (nothing is stored; try again). |
 | DELETE | `/api/scenes/<name>`           | creator | — |
 | POST   | `/api/scenes/<name>/capture`   | creator | Snapshot the lamp's **current** state under `<name>`; returns `{status, name, scene}`. Onto a scene that has a timeline (`cues` or `loop`) it answers `409` `scene has a timeline: capture to a new name`, writes nothing and ends no run (also on lamps without `timedScenes`). |
 | POST   | `/api/scenes/<name>/activate`  | user    | Apply it. Optional body `{startAt, on}` (see [Starting a scene](#starting-a-scene-startat-on)). Returns `{status, scene, timed, clock, power}`; `404` for a missing scene/script/image. |
@@ -575,6 +575,15 @@ truncated HMAC.
   and a value that is only the one from before the other change doesn't count
   at all. A lamp whose own change crossed another sends its state once more
   afterwards. Until firmware 2.9.0 the two lamps swapped their states instead.
+  A lamp also keeps a part that was changed on it and that it has not sent yet
+  when a snapshot arrives whose value for that part is the one the swarm had
+  already: its sender changed something else. Two scenes started at the same
+  moment (kinds 1 and 3) are settled like the parts; the lamp whose scene
+  counts sends it once more, and a scene that doesn't count is not started.
+  The first snapshot that follows such a scene's kind 1 within a second and
+  three sequence numbers holds the look of that scene; members pass it on but
+  don't apply it. A lamp that gives up its own scene for a member's sends no
+  snapshot for it.
 - **Replay/de-dupe:** a receiver tracks the last-seen `seq` per origin
   MAC (up to 16 origins, LRU-evicted) and accepts a packet only if `seq`
   is strictly greater than the last one accepted from that origin; an

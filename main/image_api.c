@@ -1,5 +1,6 @@
 #include "image_api.h"
 #include "image_store.h"
+#include "js_storage.h"
 #include "config_store.h"
 #include "frame_store.h"
 #include "led_control.h"
@@ -21,6 +22,7 @@ static esp_err_t send_err_json(httpd_req_t *req, int status, const char *msg)
     httpd_resp_set_status(req, status == 404 ? "404 Not Found"
                               : status == 400 ? "400 Bad Request"
                               : status == 409 ? "409 Conflict"
+                              : status == 507 ? "507 Insufficient Storage"
                               : "500 Internal Server Error");
     httpd_resp_set_type(req, "application/json");
     char resp[128];
@@ -149,6 +151,7 @@ static esp_err_t images_save_handler(httpd_req_t *req)
     if (err == ESP_ERR_INVALID_ARG) return send_err_json(req, 400, "bad label");
     if (err == ESP_ERR_NOT_FOUND) return send_err_json(req, 404, "no frame stored");
     if (err == ESP_ERR_NO_MEM)    return send_err_json(req, 409, "image store full");
+    if (err == JS_STORAGE_FULL)   return send_err_json(req, 507, JS_STORAGE_FULL_MSG);
     if (err != ESP_OK)            return send_err_json(req, 500, "save failed");
     char resp[64];
     snprintf(resp, sizeof(resp), "{\"status\":\"ok\",\"name\":\"%s\"}", name);
@@ -193,6 +196,7 @@ static esp_err_t images_label(httpd_req_t *req, const char *name)
     esp_err_t err = image_store_set_label(name, label);
     if (err == ESP_ERR_NOT_FOUND) return send_err_json(req, 404, "no such image");
     if (err == ESP_ERR_INVALID_ARG) return send_err_json(req, 400, "bad label");
+    if (err == JS_STORAGE_FULL) return send_err_json(req, 507, JS_STORAGE_FULL_MSG);
     if (err != ESP_OK) return send_err_json(req, 500, "label write failed");
     ESP_LOGI(TAG, "Labelled %s", name);
     httpd_resp_set_type(req, "application/json");
@@ -226,6 +230,7 @@ static esp_err_t images_show_handler(httpd_req_t *req)
     scene_run_user_change(SCENE_RUN_LOOK);   // showing an image ends a running timed scene
     esp_err_t err = frame_store_save(w, h, buf, len);
     free(buf);
+    if (err == JS_STORAGE_FULL) return send_err_json(req, 507, JS_STORAGE_FULL_MSG);
     if (err != ESP_OK) return send_err_json(req, 500, "frame write failed");
     /* apply_mode("frame") stops any runtime, persists the mode, displays the
      * frame when the lamp is on, and notifies MQTT + swarm — one call gives

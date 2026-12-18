@@ -135,9 +135,9 @@ static esp_err_t storage_info_handler(httpd_req_t *req)
         httpd_resp_sendstr(req, "{\"total\":0,\"used\":0,\"free\":0,\"unusable\":0,\"files\":0}");
         return ESP_OK;
     }
-    /* free is what a write can really get. unusable is the rest of the space
-     * no file takes: deleted data the file system can't hand out again as
-     * things stand. It changes as files come and go. */
+    /* free is what can be stored in addition. unusable is the rest of the
+     * space no file takes: deleted data the file system can't hand out again
+     * as things stand, and the reserve (has_room() in js_storage.c). It changes as files come and go. */
     size_t on_paper = (used > total) ? 0 : (total - used);
     size_t unusable = (free_b > on_paper) ? 0 : (on_paper - free_b);
     char json[160];

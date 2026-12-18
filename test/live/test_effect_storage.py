@@ -246,37 +246,45 @@ def _tune(lamp, name, **values):
     return requests.put(f"{lamp.base}/api/js/{name}/params", json=values, headers=_auth(lamp), timeout=T)
 
 
-def test_a_failed_tune_change_changes_nothing(lamp, clean):
-    """A tune change rewrites the effect's compiled code, which needs room for a
-    second copy of it. Without that room it was answered with 200 and the value
-    was gone again after the effect's next start."""
+def test_a_full_storage_refuses_at_once_and_still_takes_tunes(lamp, clean):
+    """An upload without room was refused only after the file system had cleaned
+    up all of the storage: up to 13 s in which the lamp answered nobody. It is
+    refused before anything is written now, and early enough that a tune
+    change, which needs room for a second copy of the compiled code, works."""
     if os.environ.get("FILL_STORAGE") != "1":
         pytest.skip("set FILL_STORAGE=1 to run (fills the lamp's storage, takes minutes)")
     assert _put(lamp, KEEP, _source(3000, "a")).status_code == 200
-    assert _tune(lamp, KEEP, wavelength=17).status_code == 200
-    count = 0
-    for size in (40000, 12000, 3000, 900):       # to the last bit of room
-        while _put(lamp, f"{FILL}{count}", _source(size, "x")).status_code == 200:
+    slow, refused, count = [], 0, 0
+
+    def timed(what, r):
+        # an accepted 40 KB upload takes 2 s by itself
+        if r.elapsed.total_seconds() > (4 if r.status_code == 200 else 1.5):
+            slow.append((what, r.status_code, r.elapsed.total_seconds(), _free(lamp)))
+        return r
+
+    for size in (40000, 12000, 3000, 900):
+        while True:
+            r = timed(f"upload {size}", _put(lamp, f"{FILL}{count}", _source(size, "x")))
             count += 1
-    held, refused, wrong = 17, 0, []
-    for value in range(20, 44):
-        r = _tune(lamp, KEEP, wavelength=value)
-        now = _tunes(lamp, KEEP)["wavelength"]
-        if r.status_code == 200:
-            held = value
-        else:
-            refused += 1
-            assert (r.status_code, r.json()["message"]) == (500, "tunes not saved")
-        if now != held:
-            wrong.append((value, r.status_code, now, held))
-            held = now
-    assert not wrong, wrong
-    assert refused, "the storage never got full"
+            if r.status_code != 200:
+                break
+        assert r.status_code == 507 and r.json()["message"].startswith("storage full"), r.text
+        assert f"{FILL}{count - 1}" not in _names(lamp)
+        refused += 1
+        for value in range(20 + size % 7, 50, 3):
+            r = timed("tune change", _tune(lamp, KEEP, wavelength=value))
+            assert r.status_code == 200, r.text
+            assert _tunes(lamp, KEEP)["wavelength"] == value
+    assert refused == 4
+    assert not slow, slow
+    held = _stored(lamp, KEEP)
+    r = timed("larger update", _put(lamp, KEEP, _source(20000, "b")))
+    assert r.status_code == 507 and _stored(lamp, KEEP) == held
+    assert _put(lamp, KEEP, _source(3000, "c")).status_code == 200, "an update that is not larger still goes in"
     for name in _names(lamp):
         if name.startswith(FILL):
             _delete(lamp, name)
-    assert _tune(lamp, KEEP, wavelength=50).status_code == 200, "works again with room"
-    assert _tunes(lamp, KEEP)["wavelength"] == 50
+    assert _put(lamp, KEEP, _source(20000, "b")).status_code == 200, "works again with room"
 
 
 def test_the_tunes_of_a_hardcoded_effect_survive_its_start(lamp):

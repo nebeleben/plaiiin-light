@@ -9,11 +9,13 @@ effect started on one member, its tune values, a scene (plain and timed), and
 an effect copied from one member to the other the way the apps' swarm sync
 does it.
 
-The last three are about moments when a request and a member's packet meet on
+The others are about moments when a request and a member's packet meet on
 one lamp. While it writes tune values a member sent into its own copy of the
 effect (about 0.1 to 0.3 s after the change), a start made on that lamp must
 still be announced to the swarm, and the effect must stay readable. And a start
-made while the lamp is starting what a member sent must not fail.
+made while the lamp is starting what a member sent must not fail. Changes and
+scenes started on both lamps at the same moment must end alike, and none of two
+changes to different things may get lost.
 
 Needs two unpaired test lamps, LAMP_HOST and LAMP_HOST2 (skipped otherwise),
 and NTP_SERVER for the timed scene. The swarm is a throwaway one, as in
@@ -455,3 +457,92 @@ def test_two_members_changed_at_the_same_moment_end_alike(swarm, stored):
         swarm[0].post("/api/brightness", json={"brightness": before["brightness"]})
         time.sleep(1)
     assert not apart, (f"{len(apart)} of 72", apart)
+
+
+def _at_once(*changes):
+    """changes: (lamp, path, body, seconds after the start). Each on its own thread."""
+    answers = []
+
+    def change(l, path, body, after):
+        time.sleep(after)
+        answers.append(l.post(path, json=body).status_code)
+
+    threads = [threading.Thread(target=change, args=c) for c in changes]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert answers == [200] * len(changes)
+
+
+def test_a_change_is_not_undone_by_another_lamps_change(swarm, stored):
+    """The brightness changed on one lamp, something else on the other within
+    0.25 s. A message carries the whole state of its lamp, so the first one to
+    arrive put back what had just been changed on the other lamp and was still
+    to be sent: one of the two changes was lost in more than half the rounds."""
+    both = set(_names(swarm[1]))
+    first, second = [e["name"] for e in swarm[0].get("/api/js").json()["effects"]
+                     if e["source"] == "script" and e["name"] in both
+                     and e["name"] != "noop" and not e["name"].startswith("zz-test")][:2]
+    others = [("/api/play", {"file": second}, "current", second),
+              ("/api/color", {"color": [10, 10, 200]}, "color", [10, 10, 200]),
+              ("/api/power", {"on": True}, "on", True)]
+    before = _state(swarm[0])
+    lost = []
+    try:
+        for i in range(36):
+            path, body, key, want = others[i % 3]
+            delay = (-0.15, -0.08, 0, 0.04, 0.08, 0.15)[i // 3 % 6]     # of the brightness
+            one, two = swarm if i // 18 else reversed(swarm)
+            one.post("/api/play", json={"file": first})
+            one.post("/api/color", json={"color": [90, 90, 90]})
+            one.post("/api/brightness", json={"brightness": 50})
+            one.post("/api/power", json={"on": path != "/api/power"})
+            time.sleep(2.2)
+            _at_once((one, "/api/brightness", {"brightness": 120}, max(0, delay)), (two, path, body, max(0, -delay)))
+            time.sleep(2)
+            shown = [(s["brightness"], s[key]) for s in (_state(l) for l in swarm)]
+            if shown != [(120, want)] * 2:
+                lost.append((path, delay, shown))
+    finally:
+        swarm[0].post("/api/power", json={"on": True})
+        swarm[0].post("/api/color", json={"color": before["color"]})
+        swarm[0].post("/api/brightness", json={"brightness": before["brightness"]})
+        time.sleep(2)
+    # a message can be missed by the radio, whatever the lamps do about it
+    assert len(lost) <= 1, (f"{len(lost)} of 36", lost)
+
+
+@pytest.mark.parametrize("timed", [False, True])
+def test_two_scenes_started_at_the_same_moment_end_as_one(swarm, stored, timed):
+    """Both lamps ended with the same look, but only one named its scene."""
+    both = set(_names(swarm[1]))
+    effects = [e["name"] for e in swarm[0].get("/api/js").json()["effects"]
+               if e["source"] == "script" and e["name"] in both
+               and e["name"] != "noop" and not e["name"].startswith("zz-test")][:2]
+    names = [PREFIX + "one", PREFIX + "two"]
+    before = _state(swarm[0])
+    for i, name in enumerate(names):
+        doc = {"mode": "js", "script": effects[i], "color": [20 + 60 * i, 100, 200], "brightness": 60 + 30 * i}
+        if timed:
+            doc["cues"] = [{"at": 60, "brightness": 40}]
+        for l in swarm:
+            stored.scene(l, name, doc)
+    apart = []
+    try:
+        for i in range(14):
+            _both_play(swarm, "noop")
+            time.sleep(0.5)
+            delay = (0, 0.02, 0.05, 0.1, 0.15, 0.2, 0.3)[i % 7]
+            one, two = swarm if i // 7 else reversed(swarm)
+            _at_once((one, f"/api/scenes/{names[0]}/activate", None, 0),
+                     (two, f"/api/scenes/{names[1]}/activate", None, delay))
+            time.sleep(2.8)
+            shown = [(s["scene"], s["current"], s["brightness"]) for s in (_state(l) for l in swarm)]
+            if shown[0] != shown[1] or shown[0] not in [(n, effects[k], 60 + 30 * k) for k, n in enumerate(names)]:
+                apart.append((delay, shown))
+    finally:
+        swarm[0].post("/api/color", json={"color": before["color"]})
+        swarm[0].post("/api/brightness", json={"brightness": before["brightness"]})
+        time.sleep(1)
+    assert len(apart) <= 1, (f"{len(apart)} of 14", apart)

@@ -7,6 +7,15 @@
 // in one call (see scene_api.c for the document and the activation order).
 esp_err_t scene_api_register(httpd_handle_t server);
 
+/** Once at boot, before anything can start a scene. */
+void scene_api_init(void);
+
+/** Held while a scene is started, by the functions below themselves. The swarm
+ *  holds it from the decision to follow a member's scene until that is
+ *  started. The same task may take it again. */
+void scene_api_lock(void);
+void scene_api_unlock(void);
+
 /** Activate the saved scene `name` — what POST /api/scenes/<name>/activate
  *  does. Returns 0, or an HTTP status (404 no such scene, ...) with *why set.
  *  On success the scene becomes the lamp's current scene and is announced to
