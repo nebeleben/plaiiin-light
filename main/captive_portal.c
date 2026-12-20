@@ -12,10 +12,10 @@
 static const char *TAG = "captive_portal";
 
 // Embedded pages
-extern const uint8_t index_html_start[] asm("_binary_index_html_start");
-extern const uint8_t index_html_end[]   asm("_binary_index_html_end");
-extern const uint8_t network_html_start[] asm("_binary_network_html_start");
-extern const uint8_t network_html_end[]   asm("_binary_network_html_end");
+extern const uint8_t index_html_start[] asm("_binary_index_html_gz_start");
+extern const uint8_t index_html_end[]   asm("_binary_index_html_gz_end");
+extern const uint8_t network_html_start[] asm("_binary_network_html_gz_start");
+extern const uint8_t network_html_end[]   asm("_binary_network_html_gz_end");
 
 static const char *SAVED_RESPONSE =
     "<html><body style='background:#131620;color:#c8ccd8;font-family:sans-serif;text-align:center;padding-top:60px'>"

@@ -15,6 +15,10 @@ void http_server_stop(httpd_handle_t server);
  * network, ota, api…) so the page picks up the bearer-token plumbing and
  * the "this lamp is paired" banner without each handler reinventing it.
  *
+ * `start`/`end` are the page as it is embedded: packed by
+ * scripts/gen-portal-gz.py (symbols _binary_<page>_html_gz_start/_end), and
+ * sent gzip-encoded.
+ *
  * `page_id` is the short logical name ("compose", "config", …) used to
  * select per-page extras (e.g. compose gets <meta plk-aikey>). Pass NULL
  * when no per-page extras are needed.

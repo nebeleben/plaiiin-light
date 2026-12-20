@@ -236,12 +236,22 @@ def test_a_failed_write_changes_nothing(lamp, clean):
     # Down to a small size: what is given back below must be less than the
     # walk towards full takes (the lamp keeps a reserve, and a 40 KB effect
     # given back would leave the storage far from full).
-    for size in (40000, 6000, 1500):
+    def fill(size):
+        nonlocal count, last, last_size
         while _put_effect(lamp, f"{FILL}{count}", size).status_code == 200:
-            last = f"{FILL}{count}"
+            last, last_size = f"{FILL}{count}", size
             count += 1
         count += 1
+
+    last_size = 0
+    for size in (40000, 6000, 1500):
+        fill(size)
     assert last, "not even one effect fits"
+    # Full right after a large one, the smaller ones found no room beside the
+    # reserve: give that one back and fill its room with small ones.
+    if last_size > 1500:
+        requests.delete(f"{lamp.base}/api/js/{last}", headers=_auth(lamp), timeout=T)
+        fill(1500)
     # step back from full, then walk towards it
     requests.delete(f"{lamp.base}/api/js/{last}", headers=_auth(lamp), timeout=T)
 

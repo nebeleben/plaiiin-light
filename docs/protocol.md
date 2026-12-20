@@ -431,8 +431,8 @@ HMAC-SHA256 key); `channel` is a WiFi channel number (1–14) or `0` for
 | POST | `/api/swarm`        | `{"id":"<16hex>","key":"<64hex>","channel":N}` → join (implies enable). `200 {"status":"ok"}`; `400 {"status":"error","message":"invalid id/key/channel"}` on malformed input. `409` when the lamp has no WiFi (STA) connection and `channel` is 0/absent — an AP-less lamp can't pin the swarm channel; send an explicit `channel` to join anyway. |
 | DELETE | `/api/swarm`      | Leave: erases the swarm identity (`sw_id`, `sw_key`) and disables (`sw_on`). Always `200 {"status":"ok"}`, even when already not a member. |
 | POST | `/api/swarm/enable` | `{"enabled":bool}` — toggle participation without losing membership. `200 {"status":"ok"}`; `400 {"status":"error","message":"not a swarm member"}` when enabling a non-member (disabling a non-member is a harmless no-op, `200`). |
-| GET  | `/api/swarm/stats`  | `{"tx":n,"rx":n,"txFail":n,"lastFrom":"aa:bb:cc:dd:ee:ff","dropAuth":n,"dropReplay":n,"relayed":n,"applied":n,"stackFree":n}` — link-layer counters (`tx`/`rx`/`txFail`/`lastFrom`) plus protocol-layer counters (`dropAuth`/`dropReplay`/`relayed`/`applied`), plus `stackFree`: the swarm worker task's FreeRTOS stack high-water mark in bytes (0 if the worker isn't running). |
-| POST | `/api/swarm/ping`   | Debug only: broadcasts a 32-byte plaintext test packet (`"PLSW-SPIKE"` + sender MAC + sequence, zero-padded) and bumps `tx`. Not part of the authenticated protocol below. |
+| GET  | `/api/swarm/stats`  | `{"tx":n,"rx":n,"txFail":n,"lastFrom":"aa:bb:cc:dd:ee:ff","lastRssi":n,"dropAuth":n,"dropReplay":n,"relayed":n,"applied":n,"stackFree":n}` — link-layer counters (`tx`/`rx`/`txFail`/`lastFrom`, and `lastRssi`: how strongly that last frame arrived, in dBm; below about -85 a link loses frames) plus protocol-layer counters (`dropAuth`/`dropReplay`/`relayed`/`applied`), plus `stackFree`: the swarm worker task's FreeRTOS stack high-water mark in bytes (0 if the worker isn't running). |
+| POST | `/api/swarm/ping`   | Debug only: broadcasts a 32-byte plaintext test packet (`"PLSW-SPIKE"` + sender MAC + sequence, zero-padded) and bumps `tx`. Not part of the authenticated protocol below. With a body `{"deaf":ms}` it sends nothing: the lamp then hears nothing from its swarm for that long (at most 10000; `0` ends it) and answers `{"deaf":ms}` — for tests of a member that missed a change. |
 
 ### Config pages (HTML)
 
@@ -618,7 +618,9 @@ truncated HMAC.
   taken a packet from a peer in the meantime (a late copy must not put an
   old state over a newer one). A receiver applies and relays the first copy it gets and drops the
   others at de-dupe, as older firmware does too. A relay is sent once. A
-  change still missed heals with the origin's next snapshot.
+  change still missed heals with the next state packet of any member
+  (kind 4, below); among lamps up to 2.9.0, with the origin's next
+  snapshot.
 - **Multi-hop caveat:** relay-once flooding is implemented and shipped,
   but hardware verification so far covers only a 2-lamp bench (single
   hop, no relay traversal actually exercised).
@@ -638,10 +640,10 @@ and HMAC rules.
 | Offset | Size | Field | Notes |
 |---|---|---|---|
 | 0 | 24 | header | magic, version `2`, swarm id, origin, seq, hop — as v1 |
-| 24 | 1 | kind | `1` = scene activated, `2` = tunes, `3` = timed scene started |
-| 25 | 1 | name length (L) | `1`–`32`; in kind 1, `0` = "the scene ended" |
-| 26 | L | name | scene name (kinds 1 and 3) or effect name (kind 2), ASCII, no NUL |
-| 26+L | … | body | kind 1: none. Kind 2: `count` (1 byte), then `count` × [`len` (1 byte, 1–32), param name, value as float32 LE]. Kind 3: start time (8 bytes, unix ms, u64 LE; `0` = none), then flags (1 byte; bit 0 = switch on) |
+| 24 | 1 | kind | `1` = scene activated, `2` = tunes, `3` = timed scene started, `4` = state (after 2.9.0) |
+| 25 | 1 | name length (L) | `1`–`32`; in kind 1, `0` = "the scene ended"; in kind 4, `0` = no effect |
+| 26 | L | name | scene name (kinds 1 and 3) or effect name (kinds 2 and 4), ASCII, no NUL |
+| 26+L | … | body | kind 1: none. Kind 2: `count` (1 byte), then `count` × [`len` (1 byte, 1–32), param name, value as float32 LE]. Kind 3: start time (8 bytes, unix ms, u64 LE; `0` = none), then flags (1 byte; bit 0 = switch on). Kind 4: on, r, g, b, brightness, mode (6 bytes, as v1 bytes 24–29), changed (1 byte: bit 0 effect/mode, 1 colour, 2 brightness, 3 on/off, 4 this is a scene's look; bit 7 = nothing changed, the sender only tells what it knows), then 4 × u32 LE: how many changes of effect/mode, colour, brightness and on/off the sender knows of |
 | end | 16 | HMAC | over everything before it, as v1 |
 
 - **Scene (kind 1):** sent when a scene is activated. A receiver that has a
@@ -655,6 +657,33 @@ and HMAC rules.
   changed one; a long list is split over several packets. A receiver applies
   them to its copy of the effect (stored, and live if it's playing it) and
   ignores an effect it doesn't have.
+- **State (kind 4, firmware after 2.9.0):** the v1 snapshot with what a snapshot cannot
+  say: which parts its sender changed, and how many changes of each part it
+  knows of (a count per part, kept by every member from 0 when it joins the
+  swarm or starts, and raised by one with every change it makes or follows).
+  Every state announcement is a kind 4 and then the v1 snapshot, for members
+  up to 2.9.0; the snapshot has the lower `seq` of the two although it
+  goes out second, so a member that took the kind 4 drops it at de-dupe (it
+  still relays it once, for older members). A member never applies a
+  snapshot from an origin it has heard kind 4 from, unless three come in a
+  row without one (that origin is on older firmware now). A receiver takes a
+  part its sender changed as a change (the rules of *Changes at the same
+  moment* apply). A part its sender did not change is only what the sender
+  knows: taken when the sender's count is higher than the receiver's; kept
+  when it is lower, and the receiver then sends a kind 4 with bit 7 set
+  0.15–0.45 s later (at most one a second, not while a scene start or a
+  timed run is on), which changes nothing on a member that knows as much and
+  brings one that is behind up to date. Equal counts of 0: the sender's
+  value is taken (as up to 2.9.0, a new swarm takes the state of the lamp
+  changed first); equal counts above 0 and different values: the lamp with
+  the higher MAC address keeps its own. So a member that missed a change no
+  longer puts the old value back on the others when something else is
+  changed on it: only what was changed spreads, and it takes the rest from
+  the swarm. Parts set by a scene that a member's scene replaced within a
+  second are taken from that member's next kind 4 whatever the counts.
+  Up to 2.9.0 every snapshot was the sender's whole state, and a member
+  that had missed "on" switched the swarm off again when a scene was started
+  on it.
 - **Timed scene started (kind 3, lamps with `timedScenes`):** a lamp that
   starts a [timed scene](#scenes-apiscenes) sends kind 1 with its name (a
   member on older firmware activates its own copy's start look from that,

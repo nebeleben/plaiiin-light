@@ -47,6 +47,10 @@ void swarm_radio_stats(uint32_t *tx, uint32_t *rx, uint32_t *tx_fail);
  *  (all-zero until the first RX). Backs GET /api/swarm/stats' "lastFrom". */
 void swarm_radio_last_from(uint8_t mac[6]);
 
+/** How strongly that last frame arrived, in dBm (0 until the first RX).
+ *  Below about -85 a link loses frames. Backs "lastRssi". */
+int swarm_radio_last_rssi(void);
+
 #ifdef __cplusplus
 }
 #endif

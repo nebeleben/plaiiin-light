@@ -25,6 +25,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include <stdio.h>
+#include "esp_rom_crc.h"
 #include <string.h>
 #include <stdlib.h>
 
@@ -33,8 +34,8 @@ static const char *TAG = "http_server";
 // Forward declarations for the embedded /api docs page so the content-negotiating
 // /api handler below can fall through to the HTML page. The full block of
 // extern declarations for the other portal pages lives further down.
-extern const uint8_t api_html_start[] asm("_binary_api_html_start");
-extern const uint8_t api_html_end[]   asm("_binary_api_html_end");
+extern const uint8_t api_html_start[] asm("_binary_api_html_gz_start");
+extern const uint8_t api_html_end[]   asm("_binary_api_html_gz_end");
 
 // GET /api - browsers (Accept: text/html) get the docs page; everything else
 // gets the JSON device-info payload below.
@@ -317,10 +318,10 @@ static esp_err_t form_prompt_delete_handler(httpd_req_t *req)
 }
 
 // Embedded static files
-extern const uint8_t style_css_start[] asm("_binary_style_css_start");
-extern const uint8_t style_css_end[]   asm("_binary_style_css_end");
-extern const uint8_t shade_runtime_js_start[] asm("_binary_shade_runtime_js_start");
-extern const uint8_t shade_runtime_js_end[]   asm("_binary_shade_runtime_js_end");
+extern const uint8_t style_css_start[] asm("_binary_style_css_gz_start");
+extern const uint8_t style_css_end[]   asm("_binary_style_css_gz_end");
+extern const uint8_t shade_runtime_js_start[] asm("_binary_shade_runtime_js_gz_start");
+extern const uint8_t shade_runtime_js_end[]   asm("_binary_shade_runtime_js_gz_end");
 extern const uint8_t openapi_json_gz_start[]  asm("_binary_openapi_json_gz_start");
 extern const uint8_t openapi_json_gz_end[]    asm("_binary_openapi_json_gz_end");
 
@@ -339,56 +340,78 @@ static esp_err_t openapi_get_handler(httpd_req_t *req)
     return httpd_resp_send(req, (const char *)openapi_json_gz_start,
                            openapi_json_gz_end - openapi_json_gz_start);
 }
-extern const uint8_t control_html_start[] asm("_binary_control_html_start");
-extern const uint8_t control_html_end[]   asm("_binary_control_html_end");
-extern const uint8_t test_html_start[] asm("_binary_test_html_start");
-extern const uint8_t test_html_end[]   asm("_binary_test_html_end");
-extern const uint8_t compose_html_start[] asm("_binary_compose_html_start");
-extern const uint8_t compose_html_end[]   asm("_binary_compose_html_end");
-extern const uint8_t draw_html_start[] asm("_binary_draw_html_start");
-extern const uint8_t draw_html_end[]   asm("_binary_draw_html_end");
-extern const uint8_t mqtt_html_start[] asm("_binary_mqtt_html_start");
-extern const uint8_t mqtt_html_end[]   asm("_binary_mqtt_html_end");
-extern const uint8_t ntp_html_start[] asm("_binary_ntp_html_start");
-extern const uint8_t ntp_html_end[]   asm("_binary_ntp_html_end");
-extern const uint8_t js_html_start[] asm("_binary_js_html_start");
-extern const uint8_t js_html_end[]   asm("_binary_js_html_end");
+extern const uint8_t control_html_start[] asm("_binary_control_html_gz_start");
+extern const uint8_t control_html_end[]   asm("_binary_control_html_gz_end");
+extern const uint8_t test_html_start[] asm("_binary_test_html_gz_start");
+extern const uint8_t test_html_end[]   asm("_binary_test_html_gz_end");
+extern const uint8_t compose_html_start[] asm("_binary_compose_html_gz_start");
+extern const uint8_t compose_html_end[]   asm("_binary_compose_html_gz_end");
+extern const uint8_t draw_html_start[] asm("_binary_draw_html_gz_start");
+extern const uint8_t draw_html_end[]   asm("_binary_draw_html_gz_end");
+extern const uint8_t mqtt_html_start[] asm("_binary_mqtt_html_gz_start");
+extern const uint8_t mqtt_html_end[]   asm("_binary_mqtt_html_gz_end");
+extern const uint8_t ntp_html_start[] asm("_binary_ntp_html_gz_start");
+extern const uint8_t ntp_html_end[]   asm("_binary_ntp_html_gz_end");
+extern const uint8_t js_html_start[] asm("_binary_js_html_gz_start");
+extern const uint8_t js_html_end[]   asm("_binary_js_html_gz_end");
 // api_html_{start,end} forward-declared near the top of the file.
 
-// Inject up to N <meta> tags before the </head> of an embedded portal page.
-// Used to seed the page with the pairing token (when the request was
-// authenticated) and the AI key (compose.html only). Anything missing falls
-// back to no injection — the page still loads and shows its own "no key" UI.
-//
-// `extra_meta` is NUL-terminated HTML to splice in immediately before
-// </head>. Pass NULL/"" to skip injection entirely.
+// A portal file as it is embedded: packed by scripts/gen-portal-gz.py, which
+// describes the format. What the gzip trailer needs comes first, then the
+// stream in two parts, cut at </head>, where a page gets its <meta> tags.
+typedef struct {
+    char     magic[4];
+    uint32_t head_len, tail_len;       // bytes of the two compressed parts
+    uint32_t head_plain, tail_plain;   // bytes they unpack to
+    uint32_t crc_head, crc_tail;       // CRC-32 of each part's plain bytes
+    uint32_t shift[32];                // a CRC carried over tail_plain bytes
+} packed_file_t;
+
+// Sends an embedded portal file, gzip-encoded as it is stored (every browser
+// takes that, like /api/openapi.json). `extra` is NUL-terminated HTML that
+// goes in right before </head>: the pairing token (when the request was
+// authenticated), the AI key (compose.html only) and the auth script. It
+// travels as one stored block between the two compressed parts, and the
+// trailer's checksum is worked out from the parts' own. NULL/"" or a file
+// without </head> (CSS, JS): the file as it is.
+static void send_packed(httpd_req_t *req, const uint8_t *start, const uint8_t *end, const char *extra)
+{
+    packed_file_t f;
+    size_t size = (size_t)(end - start);
+    if (size < sizeof(f)) { httpd_resp_send_500(req); return; }
+    memcpy(&f, start, sizeof(f));
+    if (memcmp(f.magic, "PLGZ", 4) != 0 || (size_t)f.head_len + f.tail_len != size - sizeof(f)) {
+        httpd_resp_send_500(req);
+        return;
+    }
+    const uint8_t *head = start + sizeof(f), *tail = head + f.head_len;
+    size_t n = (extra && f.tail_plain) ? strlen(extra) : 0;
+    if (n > 0xFFFF) n = 0;   // more than a stored block holds: never, the callers' buffers are 2 KB
+
+    uint32_t crc = n ? esp_rom_crc32_le(f.crc_head, (const uint8_t *)extra, n) : f.crc_head;
+    uint32_t carried = 0;
+    for (int i = 0; i < 32; i++)
+        if (crc >> i & 1) carried ^= f.shift[i];
+    const uint32_t trailer[2] = { carried ^ f.crc_tail, f.head_plain + (uint32_t)n + f.tail_plain };
+
+    httpd_resp_set_hdr(req, "Content-Encoding", "gzip");
+    httpd_resp_send_chunk(req, (const char *)head, f.head_len);
+    if (n) {
+        const uint8_t block[5] = { 0, n & 0xFF, n >> 8, ~n & 0xFF, (~n >> 8) & 0xFF };   // stored, not the last
+        httpd_resp_send_chunk(req, (const char *)block, sizeof(block));
+        httpd_resp_send_chunk(req, extra, n);
+    }
+    httpd_resp_send_chunk(req, (const char *)tail, f.tail_len);
+    httpd_resp_send_chunk(req, (const char *)trailer, sizeof(trailer));
+    httpd_resp_send_chunk(req, NULL, 0);   // terminate chunked response
+}
+
 static void send_html_with_meta(httpd_req_t *req, const uint8_t *start, const uint8_t *end,
                                 const char *extra_meta)
 {
     httpd_resp_set_type(req, "text/html");
     httpd_resp_set_hdr(req, "Cache-Control", "no-cache, no-store, must-revalidate");
-    if (!extra_meta || !*extra_meta) {
-        httpd_resp_send(req, (const char *)start, end - start);
-        return;
-    }
-    // Find </head> in the static page. Static pages all carry one near the
-    // top, so memmem stays cheap.
-    size_t total = end - start;
-    const char *needle = "</head>";
-    size_t nlen = strlen(needle);
-    const uint8_t *hit = NULL;
-    for (size_t i = 0; i + nlen <= total; i++) {
-        if (memcmp(start + i, needle, nlen) == 0) { hit = start + i; break; }
-    }
-    if (!hit) {
-        // No </head> — page is too minimal for meta injection. Just send raw.
-        httpd_resp_send(req, (const char *)start, total);
-        return;
-    }
-    httpd_resp_send_chunk(req, (const char *)start, hit - start);
-    httpd_resp_send_chunk(req, extra_meta, strlen(extra_meta));
-    httpd_resp_send_chunk(req, (const char *)hit, end - hit);
-    httpd_resp_send_chunk(req, NULL, 0);   // terminate chunked response
+    send_packed(req, start, end, extra_meta);
 }
 
 // Build the per-page <meta> block. Always includes plk-paired so the page
@@ -520,8 +543,7 @@ void portal_send_html(httpd_req_t *req, const uint8_t *start, const uint8_t *end
 static esp_err_t style_css_handler(httpd_req_t *req)
 {
     httpd_resp_set_type(req, "text/css");
-    httpd_resp_send(req, (const char *)style_css_start,
-                    style_css_end - style_css_start);
+    send_packed(req, style_css_start, style_css_end, NULL);
     return ESP_OK;
 }
 
@@ -529,12 +551,7 @@ static esp_err_t style_css_handler(httpd_req_t *req)
 static esp_err_t shade_runtime_handler(httpd_req_t *req)
 {
     httpd_resp_set_type(req, "application/javascript");
-    // EMBED_TXTFILES appends a NUL terminator; `_end` points past it. Drop
-    // that byte — a trailing '\0' in a <script> source trips the JS parser
-    // ("SyntaxError: Invalid character"), unlike HTML/CSS which ignore it.
-    size_t len = (size_t)(shade_runtime_js_end - shade_runtime_js_start);
-    if (len > 0 && shade_runtime_js_start[len - 1] == 0) len--;
-    httpd_resp_send(req, (const char *)shade_runtime_js_start, len);
+    send_packed(req, shade_runtime_js_start, shade_runtime_js_end, NULL);
     return ESP_OK;
 }
 

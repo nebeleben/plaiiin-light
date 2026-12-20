@@ -84,6 +84,29 @@ if(NOT LAMPOS_GZ_RC EQUAL 0)
 endif()
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${LAMPOS_OPENAPI_SRC}")
 
+# The portal pages are embedded gzip-packed and served that way (send_page()
+# in http_server.c): plain they took 190 KB of the image, packed about 60 KB.
+# scripts/gen-portal-gz.py describes the format.
+set(LAMPOS_PORTAL_FILES
+    style.css index.html control.html network.html test.html compose.html
+    draw.html ota.html mqtt.html ntp.html js.html api.html shade-runtime.js)
+set(LAMPOS_PORTAL_GZ "")
+foreach(f ${LAMPOS_PORTAL_FILES})
+    set(src "${CMAKE_CURRENT_SOURCE_DIR}/../portal/${f}")
+    execute_process(
+        COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/gen-portal-gz.py" "${src}" "${LAMPOS_GEN_DIR}/${f}.gz"
+        RESULT_VARIABLE LAMPOS_GZ_RC
+        ERROR_VARIABLE  LAMPOS_GZ_ERR
+    )
+    if(NOT LAMPOS_GZ_RC EQUAL 0)
+        message(FATAL_ERROR "packing portal/${f} failed (${LAMPOS_GZ_RC}):\n${LAMPOS_GZ_ERR}")
+    endif()
+    list(APPEND LAMPOS_PORTAL_GZ "${LAMPOS_GEN_DIR}/${f}.gz")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${src}")
+endforeach()
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/gen-portal-gz.py")
+
 idf_component_register(
     SRCS
         "main.c"
@@ -132,6 +155,7 @@ idf_component_register(
         "swarm_radio.c"
         "swarm.c"
         "swarm_order.c"
+        "swarm_ver.c"
         ${LAMPOS_HC_ALL_SRCS}
         ${LAMPOS_HC_FORM_SRCS}
         ${LAMPOS_GEN_SRCS}
@@ -159,21 +183,9 @@ idf_component_register(
         button
     EMBED_FILES
         "${LAMPOS_OPENAPI_GZ}"
+        ${LAMPOS_PORTAL_GZ}
     EMBED_TXTFILES
-        "../portal/style.css"
-        "../portal/index.html"
-        "../portal/control.html"
-        "../portal/network.html"
-        "../portal/test.html"
-        "../portal/compose.html"
-        "../portal/draw.html"
-        "../portal/ota.html"
-        "../portal/mqtt.html"
-        "../portal/ntp.html"
-        "../portal/js.html"
-        "../portal/api.html"
         "../portal/noop.js"
-        "../portal/shade-runtime.js"
 )
 
 # Bake the form name into the firmware as a compile-time constant so the OTA

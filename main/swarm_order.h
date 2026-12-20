@@ -57,3 +57,7 @@ void swarm_order_sent(swarm_order_t *o, const uint8_t own[6], bool mine, const c
 // changed here and has not been announced yet.
 swarm_order_result_t swarm_order_heard(swarm_order_t *o, const uint8_t own[6], const uint8_t origin[6],
                                        bool relayed, bool mine, const char *value, int64_t at_ms);
+
+// `value` was taken from a member that knew more (swarm_ver.h): noted, but no
+// change that another one can cross.
+void swarm_order_note(swarm_order_t *o, const char *value);

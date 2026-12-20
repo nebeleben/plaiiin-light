@@ -34,3 +34,8 @@ swarm_order_result_t swarm_order_heard(swarm_order_t *o, const uint8_t own[6], c
     change(o, origin, value, at_ms, crossed);
     return ours ? SWARM_ORDER_FOLLOW_CROSSED : SWARM_ORDER_FOLLOW;
 }
+
+void swarm_order_note(swarm_order_t *o, const char *value)
+{
+    snprintf(o->value, sizeof(o->value), "%s", value);
+}

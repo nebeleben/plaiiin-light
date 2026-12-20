@@ -22,6 +22,7 @@ static volatile uint32_t s_tx = 0;       // written by swarm_radio_send() caller
 static volatile uint32_t s_rx = 0;       // written by the esp_now recv callback
 static volatile uint32_t s_tx_fail = 0;  // written by send() (sync fail) + the esp_now send callback (async fail)
 static uint8_t s_last_from[6] = { 0 };   // written by the esp_now recv callback
+static volatile int8_t s_last_rssi = 0;  // written by the esp_now recv callback
 
 static swarm_radio_rx_cb_t s_user_rx_cb = NULL;
 
@@ -41,6 +42,7 @@ static void swarm_recv_cb(const esp_now_recv_info_t *info, const uint8_t *data, 
     if (!info || !data || len <= 0) return;
     s_rx++;
     if (info->src_addr) memcpy(s_last_from, info->src_addr, sizeof(s_last_from));
+    if (info->rx_ctrl) s_last_rssi = (int8_t)info->rx_ctrl->rssi;
     if (s_user_rx_cb) s_user_rx_cb(info->src_addr, data, (size_t)len);
 }
 
@@ -145,6 +147,11 @@ void swarm_radio_stats(uint32_t *tx, uint32_t *rx, uint32_t *tx_fail)
     if (tx) *tx = s_tx;
     if (rx) *rx = s_rx;
     if (tx_fail) *tx_fail = s_tx_fail;
+}
+
+int swarm_radio_last_rssi(void)
+{
+    return s_last_rssi;
 }
 
 void swarm_radio_last_from(uint8_t mac[6])

@@ -45,8 +45,8 @@ static bool extract_form_from_buf(const uint8_t *buf, int n,
     return false;
 }
 
-extern const uint8_t ota_html_start[] asm("_binary_ota_html_start");
-extern const uint8_t ota_html_end[]   asm("_binary_ota_html_end");
+extern const uint8_t ota_html_start[] asm("_binary_ota_html_gz_start");
+extern const uint8_t ota_html_end[]   asm("_binary_ota_html_gz_end");
 
 static esp_err_t ota_page_handler(httpd_req_t *req)
 {

@@ -117,6 +117,10 @@ void swarm_notify_run_ended(void);
  *  as swarm_notify_state(). */
 void swarm_notify_params(const char *name);
 
+/** For tests of what a member does after it missed something: this lamp hears
+ *  nothing from the swarm for `ms` (0: hears again at once). */
+void swarm_debug_deaf(uint32_t ms);
+
 /** Snapshot of the running diagnostic counters. Any pointer may be NULL to
  *  skip it. */
 void swarm_debug_stats(uint32_t *drop_auth, uint32_t *drop_replay,

@@ -1444,9 +1444,31 @@ static esp_err_t wormhole_creative_handler(httpd_req_t *req)
 // diagnostics. POST /api/swarm/ping broadcasts a 32-byte plaintext test
 // packet: "PLSW-SPIKE" (10B) + this lamp's STA MAC (6B) + a monotonic
 // sequence number (4B, native-endian) + zero padding to 32B.
+//
+// With a body {"deaf":ms} it sends nothing: the lamp then hears nothing from
+// its swarm for that long (at most 10 s; 0 ends it), which is how the tests
+// make a member miss a change. -> {"deaf":ms}
 static esp_err_t swarm_ping_handler(httpd_req_t *req)
 {
     if (pairing_http_check(req, PL_ROLE_ADMIN) != ESP_OK) return ESP_FAIL;
+
+    char body[48] = {0};
+    if (req->content_len > 0 && req->content_len < sizeof(body)
+        && httpd_req_recv(req, body, sizeof(body) - 1) > 0) {
+        const char *p = strstr(body, "\"deaf\"");
+        if (p) p = strchr(p, ':');
+        if (p) {
+            long ms = atol(p + 1);
+            if (ms < 0) ms = 0;
+            if (ms > 10000) ms = 10000;
+            swarm_debug_deaf((uint32_t)ms);
+            char out[32];
+            snprintf(out, sizeof(out), "{\"deaf\":%ld}", ms);
+            httpd_resp_set_type(req, "application/json");
+            httpd_resp_sendstr(req, out);
+            return ESP_OK;
+        }
+    }
 
     static uint32_t s_ping_seq = 0;
     uint8_t pkt[32] = {0};
@@ -1467,8 +1489,8 @@ static esp_err_t swarm_ping_handler(httpd_req_t *req)
 }
 
 // GET /api/swarm/stats -> {"tx":n,"rx":n,"txFail":n,"lastFrom":"aa:bb:cc:dd:ee:ff",
-//                           "dropAuth":n,"dropReplay":n,"relayed":n,"applied":n,
-//                           "stackFree":n}
+//                           "lastRssi":n,"dropAuth":n,"dropReplay":n,"relayed":n,
+//                           "applied":n,"stackFree":n}
 // PlanV3 V2.5 Task 3 — folds swarm.c's protocol-layer counters (Task 2) in
 // alongside swarm_radio's link-layer counters (Task 1). `stackFree` is the
 // swarm worker task's FreeRTOS stack high-water mark in bytes (0 if the
@@ -1488,11 +1510,11 @@ static esp_err_t swarm_stats_handler(httpd_req_t *req)
     char resp[288];
     snprintf(resp, sizeof(resp),
              "{\"tx\":%lu,\"rx\":%lu,\"txFail\":%lu,"
-             "\"lastFrom\":\"%02x:%02x:%02x:%02x:%02x:%02x\","
+             "\"lastFrom\":\"%02x:%02x:%02x:%02x:%02x:%02x\",\"lastRssi\":%d,"
              "\"dropAuth\":%lu,\"dropReplay\":%lu,\"relayed\":%lu,\"applied\":%lu,"
              "\"stackFree\":%lu}",
              (unsigned long)tx, (unsigned long)rx, (unsigned long)tx_fail,
-             mac[0], mac[1], mac[2], mac[3], mac[4], mac[5],
+             mac[0], mac[1], mac[2], mac[3], mac[4], mac[5], swarm_radio_last_rssi(),
              (unsigned long)drop_auth, (unsigned long)drop_replay,
              (unsigned long)relayed, (unsigned long)applied,
              (unsigned long)stack_free);

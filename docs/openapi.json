@@ -2190,6 +2190,10 @@
                     },
                     "lastFrom": {
                       "type": "string"
+                    },
+                    "lastRssi": {
+                      "type": "integer",
+                      "description": "Signal strength of the last swarm frame received, in dBm (0 before the first). Below about -85 a link loses frames."
                     }
                   }
                 }
