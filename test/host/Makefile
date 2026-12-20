@@ -14,3 +14,4 @@ test:
 	python3 ../../scripts/gen_hardcoded.py --form tower --src-dir ../../hardcoded --out-dir $(TMPDIR)/hc_gen
 	cc -std=c11 -Wall -Werror -Istubs -I../../main -I$(TMPDIR)/hc_gen $(TMPDIR)/hc_gen/carousel_params.c $(TMPDIR)/hc_gen/dynfire_params.c test_hardcoded_params.c -o $(TMPDIR)/test_hardcoded_params && $(TMPDIR)/test_hardcoded_params
 	cc -std=c11 -O1 -Wall -Werror -I../../main ../../main/swarm_order.c test_swarm_order.c -o $(TMPDIR)/test_swarm_order && $(TMPDIR)/test_swarm_order
+	cc -std=c11 -Wall -Werror -I../../main test_net_name.c -o $(TMPDIR)/test_net_name && $(TMPDIR)/test_net_name

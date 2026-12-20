@@ -41,6 +41,10 @@ mDNS: the lamp advertises on both `_plaiiinlight._tcp` and `_http._tcp`
 factory MAC as 12 lowercase hex; survives renames). Richer identity
 (form, geometry, LED count) is read from `GET /api` after discovery.
 
+The name a router lists the lamp under (the DHCP hostname) is separate:
+`plaiiinlamp-<node name>`, lowercase, with anything outside `a-z0-9` as a
+dash and cut at 32 characters. The mDNS host stays `<node name>.local`.
+
 A lamp that's a **swarm** member also speaks a fourth, lamp-to-lamp-only
 wire format over raw ESP-NOW broadcast — not a client transport, so it
 isn't in the table above. See

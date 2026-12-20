@@ -3,6 +3,7 @@
 #include "pairing.h"
 #include "captive_dns.h"
 #include "device_id.h"
+#include "net_name.h"
 #include "esp_wifi.h"
 #include "esp_check.h"
 #include "esp_event.h"
@@ -65,7 +66,18 @@ static esp_err_t start_sta(void)
     config_store_get_str(CONFIG_KEY_WIFI_SSID, ssid, sizeof(ssid));
     config_store_get_str(CONFIG_KEY_WIFI_PASS, pass, sizeof(pass));
 
-    ensure_sta_netif();
+    esp_netif_t *sta_netif = ensure_sta_netif();
+
+    // The name the router lists the lamp under. It goes out with the address
+    // request, so it has to be set before the connect; a rename reboots the
+    // lamp, which brings the new name here.
+    char node[64];
+    char net_name[NET_NAME_SIZE];
+    config_get_str_or(CONFIG_KEY_NODE_NAME, node, sizeof(node), CONFIG_PLAIIIN_NODE_NAME);
+    net_name_from_lamp(node, net_name);
+    esp_err_t herr = esp_netif_set_hostname(sta_netif, net_name);
+    if (herr != ESP_OK) ESP_LOGW(TAG, "network name not set: %s", esp_err_to_name(herr));
+    else ESP_LOGI(TAG, "network name: %s", net_name);
 
     wifi_config_t wifi_config = {0};
     strncpy((char *)wifi_config.sta.ssid, ssid, sizeof(wifi_config.sta.ssid) - 1);
