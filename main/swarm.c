@@ -111,7 +111,8 @@ void light_api_get_persistent_mode(char *out, size_t out_len);
 //
 // Two members changed at the same moment send snapshots that cross. Every
 // member then settles on one of the two, part by part: see swarm_order.h. The
-// same goes for two scenes started at the same moment (kinds 1 and 3).
+// same goes for two scenes started at the same moment (kinds 1 and 3), and
+// for two tune changes of one effect (kind 2, see swarm_ver.h).
 //
 // Kind 4 is the v1 snapshot with what the snapshot cannot say: which parts
 // its sender changed, and how much it knows about the others (swarm_ver.h).
@@ -353,6 +354,7 @@ static int64_t s_check_at_ms;   // 0: not set yet (worker only)
 // member that is behind, 0: none (worker only).
 static uint32_t s_tunes_ver;
 static int64_t  s_tunes_again_at_ms;
+static swarm_tunes_change_t s_tunes_last;   // the last tune change, sent or taken
 
 static void check_later(int64_t now)
 {
@@ -1153,7 +1155,10 @@ static void swarm_broadcast_params(const char *effect, bool again)
     cJSON *items = root ? cJSON_GetObjectItem(root, "items") : NULL;
     if (!cJSON_IsArray(items) || cJSON_GetArraySize(items) == 0) { cJSON_Delete(root); return; }
 
-    if (!again) s_tunes_ver++;
+    if (!again) {
+        s_tunes_ver++;
+        swarm_ver_tunes_sent(&s_tunes_last, s_own_mac, effect, esp_timer_get_time() / 1000);
+    }
     uint8_t buf[SW_MAX_PACKET_LEN];
     const cJSON *it = items->child;
     while (it) {
@@ -1347,15 +1352,28 @@ static void swarm_apply_timed(const char *name, const uint8_t *body)
 }
 #endif
 
-// Body after the effect name: count, then [len][name][f32] entries. Returns
-// where the entries end.
-static size_t swarm_apply_params(const char *effect, const uint8_t *p, size_t len)
+// Where the entries of a kind 2 body end: the tune count follows.
+static size_t params_end(const uint8_t *p, size_t len)
 {
     if (len < 1) return len;
+    size_t off = 1;
+    for (uint8_t i = 0; i < p[0]; i++) {
+        if (off >= len) return len;
+        uint8_t k = p[off++];
+        if (k == 0 || k > SW_MAX_PARAM_NAME || off + k + 4 > len) return len;
+        off += k + 4;
+    }
+    return off;
+}
+
+// Body after the effect name: count, then [len][name][f32] entries.
+static void swarm_apply_params(const char *effect, const uint8_t *p, size_t len)
+{
+    if (len < 1) return;
     uint8_t count = p[0];
     size_t off = 1;
     cJSON *obj = cJSON_CreateObject();
-    if (!obj) return len;
+    if (!obj) return;
     for (uint8_t i = 0; i < count; i++) {
         if (off >= len) break;
         uint8_t k = p[off++];
@@ -1368,13 +1386,12 @@ static size_t swarm_apply_params(const char *effect, const uint8_t *p, size_t le
     }
     char *json = cJSON_PrintUnformatted(obj);
     cJSON_Delete(obj);
-    if (!json) return off;
+    if (!json) return;
     s_applying = true;
     // Not found here: ignored. Not saved (storage full): followed all the same.
     if (js_api_not_saved(js_api_apply_params(effect, json, strlen(json)))) js_api_params_live(effect, json);
     s_applying = false;
     free(json);
-    return off;
 }
 
 // The tune count after a member's kind 2 (none from lamps up to 2.9.0).
@@ -1616,8 +1633,15 @@ static void swarm_handle_rx_ext(const swarm_rx_item_t *item)
     } else {
         const uint8_t *p = d + name_at + nlen;
         size_t plen = hdr_len - (name_at + nlen);
-        size_t end = swarm_apply_params(name, p, plen);
+        size_t end = params_end(p, plen);
+        bool again = plen - end == 5 && (p[end + 4] & SW_TUNES_AGAIN);
+        swarm_tunes_result_t r = again ? SWARM_TUNES_TAKE
+            : swarm_ver_tunes_change(&s_tunes_last, s_own_mac, origin, name, hop > 0, item->at_ms);
+        if (r == SWARM_TUNES_TAKE) swarm_apply_params(name, p, end);
         tunes_heard(origin, p + end, plen - end, item->at_ms);
+        // Ours counts: a member that lost it gets it once more.
+        if (r == SWARM_TUNES_KEEP_OURS && !s_tunes_again_at_ms)
+            s_tunes_again_at_ms = item->at_ms + 30 + (int64_t)(esp_random() % 60);
     }
     if (kind != SW_KIND_PARAMS) scene_api_unlock();
     s_applied++;
@@ -1887,6 +1911,7 @@ static void worker_end(void)
     s_check_at_ms = 0;
     s_tunes_ver = 0;
     s_tunes_again_at_ms = 0;
+    memset(&s_tunes_last, 0, sizeof(s_tunes_last));
     vQueueDelete(s_rx_queue);
     s_rx_queue = NULL;
     s_worker_task_handle = NULL;

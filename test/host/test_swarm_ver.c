@@ -313,6 +313,36 @@ static void test_tunes_sent_again_only_raise_the_count(void)
     assert(mine == 5);
 }
 
+static const uint8_t LOW[6] = {1, 0, 0, 0, 0, 1}, HIGH[6] = {1, 0, 0, 0, 0, 9}, THIRD[6] = {1, 0, 0, 0, 0, 5};
+
+static void test_tunes_changed_at_the_same_moment_end_as_the_higher_macs(void)
+{
+    // On the higher lamp: its own change, then the other's crossing it.
+    swarm_tunes_change_t hi = {0};
+    swarm_ver_tunes_sent(&hi, HIGH, "fx", 1000);
+    assert(swarm_ver_tunes_change(&hi, HIGH, LOW, "fx", false, 1020) == SWARM_TUNES_KEEP_OURS);
+    // On the lower lamp: the higher one's counts.
+    swarm_tunes_change_t lo = {0};
+    swarm_ver_tunes_sent(&lo, LOW, "fx", 1000);
+    assert(swarm_ver_tunes_change(&lo, LOW, HIGH, "fx", false, 1020) == SWARM_TUNES_TAKE);
+    // On a third lamp, in either order.
+    swarm_tunes_change_t a = {0}, b = {0};
+    assert(swarm_ver_tunes_change(&a, THIRD, HIGH, "fx", false, 1010) == SWARM_TUNES_TAKE);
+    assert(swarm_ver_tunes_change(&a, THIRD, LOW, "fx", false, 1015) == SWARM_TUNES_KEEP);
+    assert(swarm_ver_tunes_change(&b, THIRD, LOW, "fx", false, 1010) == SWARM_TUNES_TAKE);
+    assert(swarm_ver_tunes_change(&b, THIRD, HIGH, "fx", true, 1300) == SWARM_TUNES_TAKE);   // relayed, late
+}
+
+static void test_a_later_tune_change_is_followed_whoever_made_it(void)
+{
+    swarm_tunes_change_t hi = {0};
+    swarm_ver_tunes_sent(&hi, HIGH, "fx", 1000);
+    assert(swarm_ver_tunes_change(&hi, HIGH, LOW, "fx", false, 1200) == SWARM_TUNES_TAKE);
+    assert(swarm_ver_tunes_change(&hi, HIGH, LOW, "fx", false, 1210) == SWARM_TUNES_TAKE);   // its next one
+    swarm_ver_tunes_sent(&hi, HIGH, "fx", 2000);
+    assert(swarm_ver_tunes_change(&hi, HIGH, LOW, "other", false, 2010) == SWARM_TUNES_TAKE);   // another effect
+}
+
 int main(void)
 {
     test_a_member_that_knows_more_is_followed();
@@ -332,6 +362,8 @@ int main(void)
     test_a_lamp_that_missed_a_start_gets_it_with_any_later_packet();
     test_a_tune_change_raises_the_count_past_both();
     test_tunes_sent_again_only_raise_the_count();
-    printf("test_swarm_ver: 17 tests ok\n");
+    test_tunes_changed_at_the_same_moment_end_as_the_higher_macs();
+    test_a_later_tune_change_is_followed_whoever_made_it();
+    printf("test_swarm_ver: 19 tests ok\n");
     return 0;
 }

@@ -485,6 +485,41 @@ def test_two_members_changed_at_the_same_moment_end_alike(swarm, stored):
     assert not apart, (f"{len(apart)} of 72", apart)
 
 
+def test_tunes_changed_at_the_same_moment_end_alike(swarm, stored):
+    """Each lamp's tune change went out before it heard the other's, and then
+    each took the other's: the two ended swapped. Which one counts is up to the
+    lamps, but it has to be the same one on both."""
+    name = _name(28)
+    for l in swarm:
+        stored.effect(l, name, _source("a"))
+    _both_play(swarm, name)
+    apart = []
+    for i in range(24):
+        delay = (0, 0.02, 0.04, 0.07)[i % 4]
+        assert swarm[0].put(f"/api/js/{name}/params", json={"wavelength": 3}).status_code == 200
+        time.sleep(1.2)
+        values = (10 + i, 40 + i)
+        answers = []
+
+        def change(l, value, after):
+            time.sleep(after)
+            answers.append(l.put(f"/api/js/{name}/params", json={"wavelength": value}).status_code)
+
+        order = (0, 1) if i // 4 % 2 else (1, 0)
+        threads = [threading.Thread(target=change, args=(swarm[order[0]], values[0], 0)),
+                   threading.Thread(target=change, args=(swarm[order[1]], values[1], delay))]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        assert answers == [200, 200]
+        time.sleep(1.6)
+        shown = [_tunes(l, name)["wavelength"] for l in swarm]
+        if shown[0] != shown[1] or shown[0] not in values:
+            apart.append((delay, order, values, shown))
+    assert not apart, (f"{len(apart)} of 24", apart)
+
+
 def _at_once(*changes):
     """changes: (lamp, path, body, seconds after the start). Each on its own thread."""
     answers = []

@@ -58,6 +58,35 @@ bool swarm_ver_followed(uint32_t *mine, uint32_t theirs);
 // the sender was behind when it made the change, and is told the new count.
 bool swarm_ver_tunes_heard(uint32_t *mine, uint32_t theirs, bool change);
 
+// Two tune changes of one effect made at the same moment on two lamps cross
+// on the air, and each lamp used to take the other's: the two ended swapped.
+// So, as for the other parts (swarm_order.h): a tune change that arrives
+// within SWARM_TUNES_CROSS_MS (relayed: SWARM_TUNES_RELAY_MS) of another
+// lamp's change of the same effect, made here or heard, was made at the same
+// moment, and every member keeps the one of the lamp with the higher MAC.
+#define SWARM_TUNES_CROSS_MS  100
+#define SWARM_TUNES_RELAY_MS  350
+
+typedef struct {
+    char    effect[33];
+    uint8_t mac[6];      // whose change it was
+    int64_t at_ms;       // when it was sent or arrived
+} swarm_tunes_change_t;
+
+typedef enum {
+    SWARM_TUNES_TAKE,        // apply it
+    SWARM_TUNES_KEEP,        // it crossed one that counts: leave ours
+    SWARM_TUNES_KEEP_OURS,   // ... which is our own: send ours once more
+} swarm_tunes_result_t;
+
+// This lamp (MAC own) sends a tune change of `effect`.
+void swarm_ver_tunes_sent(swarm_tunes_change_t *last, const uint8_t own[6], const char *effect, int64_t now_ms);
+
+// A tune change of `effect` from `origin` arrives at at_ms.
+swarm_tunes_result_t swarm_ver_tunes_change(swarm_tunes_change_t *last, const uint8_t own[6],
+                                            const uint8_t origin[6], const char *effect, bool relayed,
+                                            int64_t at_ms);
+
 // Which scene start is the later one. Arrival times can't tell: a start made
 // after the lamp had followed another member's could arrive within the window
 // of a crossing (only a relayed copy got through) and lose to it on one lamp,

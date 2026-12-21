@@ -701,6 +701,11 @@ and HMAC rules.
   is asked with a kind 4 with bit 7. Not during a timed run: a kind 2 ends a
   member's run. Up to 2.9.0 a member that missed a tune change kept the old
   values until the next one.
+  Two tune changes of one effect from two lamps that arrive within 0.1 s of
+  each other (0.35 s when relayed) were made at the same moment: every
+  member keeps the one from the higher MAC address, and that lamp sends its
+  tunes once more (flag bit 0) when it hears the other's. Up to 2.9.0 each
+  lamp took the other's, and the two ended swapped.
   Kind 4 also settles which of two scene starts counts. Every member knows
   the start its scene comes from, as a count of the scene starts the lamp
   that made it knew of, plus one, and that lamp's MAC address (from 0 when it
