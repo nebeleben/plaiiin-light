@@ -643,7 +643,7 @@ and HMAC rules.
 | 24 | 1 | kind | `1` = scene activated, `2` = tunes, `3` = timed scene started, `4` = state (after 2.9.0) |
 | 25 | 1 | name length (L) | `1`–`32`; in kind 1, `0` = "the scene ended"; in kind 4, `0` = no effect |
 | 26 | L | name | scene name (kinds 1 and 3) or effect name (kinds 2 and 4), ASCII, no NUL |
-| 26+L | … | body | kind 1: none. Kind 2: `count` (1 byte), then `count` × [`len` (1 byte, 1–32), param name, value as float32 LE]. Kind 3: start time (8 bytes, unix ms, u64 LE; `0` = none), then flags (1 byte; bit 0 = switch on). Kind 4: on, r, g, b, brightness, mode (6 bytes, as v1 bytes 24–29), changed (1 byte: bit 0 effect/mode, 1 colour, 2 brightness, 3 on/off, 4 this is a scene's look; bit 7 = nothing changed, the sender only tells what it knows), then 4 × u32 LE: how many changes of effect/mode, colour, brightness and on/off the sender knows of, then the scene start its scene comes from: its count (u32 LE) and the MAC of the lamp that made it (6 bytes), then the scene name's length S (1 byte, 0–32; `0` = no scene) and the name, then the run that scene is if it is a timed one: start time (8 bytes, as kind 3) and flags (1 byte; bit 0 = switch on, bit 1 = a run from that start; all 9 bytes `0` when it is none) |
+| 26+L | … | body | kind 1: none. Kind 2: `count` (1 byte), then `count` × [`len` (1 byte, 1–32), param name, value as float32 LE], then (after 2.9.0) how many tune changes the sender knows of (u32 LE) and flags (1 byte; bit 0 = no change, sent again for a member that is behind). Kind 3: start time (8 bytes, unix ms, u64 LE; `0` = none), then flags (1 byte; bit 0 = switch on). Kind 4: on, r, g, b, brightness, mode (6 bytes, as v1 bytes 24–29), changed (1 byte: bit 0 effect/mode, 1 colour, 2 brightness, 3 on/off, 4 this is a scene's look; bit 7 = nothing changed, the sender only tells what it knows), then 4 × u32 LE: how many changes of effect/mode, colour, brightness and on/off the sender knows of, then the scene start its scene comes from: its count (u32 LE) and the MAC of the lamp that made it (6 bytes), then the scene name's length S (1 byte, 0–32; `0` = no scene) and the name, then the run that scene is if it is a timed one: start time (8 bytes, as kind 3) and flags (1 byte; bit 0 = switch on, bit 1 = a run from that start; all 9 bytes `0` when it is none), then how many tune changes the sender knows of (u32 LE, as in kind 2) |
 | end | 16 | HMAC | over everything before it, as v1 |
 
 - **Scene (kind 1):** sent when a scene is activated. A receiver that has a
@@ -656,7 +656,9 @@ and HMAC rules.
   a knob drag), carrying the effect's **current** values, not just the
   changed one; a long list is split over several packets. A receiver applies
   them to its copy of the effect (stored, and live if it's playing it) and
-  ignores an effect it doesn't have.
+  ignores an effect it doesn't have. After 2.9.0 every packet also carries
+  the sender's tune count (see kind 4), and a member that missed a change
+  gets the tunes again.
 - **State (kind 4, firmware after 2.9.0):** the v1 snapshot with what a snapshot cannot
   say: which parts its sender changed, and how many changes of each part it
   knows of (a count per part, kept by every member from 0 when it joins the
@@ -692,6 +694,13 @@ and HMAC rules.
   answers. A lamp that has just started knows of no changes, so it takes the
   swarm's look then. Up to 2.9.0 a member that was behind stayed so until
   the next change.
+  Tunes have a count of their own, carried in kind 2 and kind 4; their
+  values travel in kind 2 only. A member whose kind 4 has a lower count than
+  ours, for the effect both play, is sent its tunes again (kind 2 with flag
+  bit 0, which raises its count and is no change); one with a higher count
+  is asked with a kind 4 with bit 7. Not during a timed run: a kind 2 ends a
+  member's run. Up to 2.9.0 a member that missed a tune change kept the old
+  values until the next one.
   Kind 4 also settles which of two scene starts counts. Every member knows
   the start its scene comes from, as a count of the scene starts the lamp
   that made it knew of, plus one, and that lamp's MAC address (from 0 when it

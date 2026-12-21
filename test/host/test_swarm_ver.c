@@ -294,6 +294,25 @@ static void test_a_lamp_that_missed_a_start_gets_it_with_any_later_packet(void)
     for (int i = 0; i < LAMPS; i++) assert(sl[i].scene == 2);
 }
 
+static void test_a_tune_change_raises_the_count_past_both(void)
+{
+    uint32_t mine = 3;
+    assert(!swarm_ver_tunes_heard(&mine, 7, true));    // the sender knew more
+    assert(mine == 7);
+    assert(swarm_ver_tunes_heard(&mine, 2, true));     // it was behind: told
+    assert(mine == 8);
+}
+
+static void test_tunes_sent_again_only_raise_the_count(void)
+{
+    uint32_t mine = 3;
+    assert(!swarm_ver_tunes_heard(&mine, 5, false));
+    assert(mine == 5);
+    assert(!swarm_ver_tunes_heard(&mine, 5, false));   // a lamp that knew as much: no change, nobody told
+    assert(!swarm_ver_tunes_heard(&mine, 1, false));
+    assert(mine == 5);
+}
+
 int main(void)
 {
     test_a_member_that_knows_more_is_followed();
@@ -311,6 +330,8 @@ int main(void)
     test_a_start_made_after_following_another_wins_on_every_lamp();
     test_scenes_started_at_the_same_moment_end_as_one_in_any_order();
     test_a_lamp_that_missed_a_start_gets_it_with_any_later_packet();
-    printf("test_swarm_ver: 15 tests ok\n");
+    test_a_tune_change_raises_the_count_past_both();
+    test_tunes_sent_again_only_raise_the_count();
+    printf("test_swarm_ver: 17 tests ok\n");
     return 0;
 }

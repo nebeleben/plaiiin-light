@@ -48,6 +48,16 @@ swarm_ver_result_t swarm_ver_heard(uint32_t *mine, uint32_t theirs, bool differs
 // it made the change: it is told the new count.
 bool swarm_ver_followed(uint32_t *mine, uint32_t theirs);
 
+// Tunes have a count of their own, like the parts above, but their values
+// travel in kind 2 only: a state packet just says how many tune changes its
+// sender knows of. A member with a lower count is sent the tunes of the effect
+// both play; one with a higher count is asked for them.
+//
+// A kind 2 carries its sender's count. change: it is a tune change (not tunes
+// sent again for a member that was behind, which only raise the count). True:
+// the sender was behind when it made the change, and is told the new count.
+bool swarm_ver_tunes_heard(uint32_t *mine, uint32_t theirs, bool change);
+
 // Which scene start is the later one. Arrival times can't tell: a start made
 // after the lamp had followed another member's could arrive within the window
 // of a crossing (only a relayed copy got through) and lose to it on one lamp,

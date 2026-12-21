@@ -22,6 +22,15 @@ bool swarm_ver_followed(uint32_t *mine, uint32_t theirs)
     return true;
 }
 
+bool swarm_ver_tunes_heard(uint32_t *mine, uint32_t theirs, bool change)
+{
+    if (!change) {
+        if (theirs > *mine) *mine = theirs;
+        return false;
+    }
+    return swarm_ver_followed(mine, theirs);
+}
+
 int swarm_ver_start_cmp(const swarm_ver_start_t *a, const swarm_ver_start_t *b)
 {
     if (a->count != b->count) return a->count > b->count ? 1 : -1;

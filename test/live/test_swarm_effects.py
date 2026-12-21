@@ -196,6 +196,32 @@ def test_tunes_of_a_long_named_effect_reach_the_member(swarm, stored, length):
         assert _state(member)["current"] == name
 
 
+@pytest.mark.parametrize("behind", [0, 1])
+def test_a_member_that_missed_a_tune_change_gets_it_with_nothing_else_changed(swarm, stored, behind):
+    """It hears nothing from the swarm while the tunes change (POST
+    /api/swarm/ping {"deaf": ms}); the swarm's check, 10-15 s after the last
+    state packet, brings it the new value."""
+    late, origin = swarm[behind], swarm[1 - behind]
+    name = _name(28)
+    for l in swarm:
+        stored.effect(l, name, _source("a"))
+    _both_play(swarm, name)
+    time.sleep(1.5)
+    before = _tunes(late, name)["wavelength"]
+    value = 23 if before != 23 else 11
+    r = late.post("/api/swarm/ping", json={"deaf": 2500})
+    assert r.status_code == 200, r.text
+    assert origin.put(f"/api/js/{name}/params", json={"wavelength": value}).status_code == 200
+    time.sleep(2.8)
+    assert _tunes(late, name)["wavelength"] == before, "the member heard the change"
+    end = time.time() + 1.1 + 15 + 2
+    while _tunes(late, name)["wavelength"] != value and time.time() < end:
+        time.sleep(0.5)
+    assert _tunes(late, name)["wavelength"] == value
+    assert _tunes(origin, name)["wavelength"] == value
+    assert [_state(l)["current"] for l in swarm] == [name, name]
+
+
 def test_a_long_named_scene_with_a_long_named_effect_activates_on_both(swarm, stored):
     lamp, lamp2 = swarm
     effect, scene = _name(32), (PREFIX + "-scene_Az09" + "abcdefghijklmnopqrstuvwxyz")[:32]

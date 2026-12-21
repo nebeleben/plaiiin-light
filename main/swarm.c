@@ -77,6 +77,9 @@ void light_api_get_persistent_mode(char *out, size_t out_len);
 //   kind 2 only, after the name:
 //       |    1 | count N
 //       |  N x | [1 len K (1-32)] [K param name] [4 float32 LE value]
+//       |    4 | after 2.9.0: how many tune changes its sender knows of, u32 LE
+//       |    1 | flags: bit 0 = no change, sent again for a member that is
+//               behind (lamps up to 2.9.0 stop reading after the N values)
 //   kind 3 only (timed scene started; lamps with the player), after the name:
 //       |    8 | start time, unix ms, LE (0 = none: start on arrival)
 //       |    1 | flags: bit 0 = switch on
@@ -94,6 +97,7 @@ void light_api_get_persistent_mode(char *out, size_t out_len);
 //       |    8 | the run that scene is, if it is a timed one: its start
 //       |    1 | time and flags, as in kind 3; flags bit 1: a run (none:
 //               all 9 bytes 0)
+//       |    4 | how many tune changes its sender knows of, u32 LE (kind 2)
 //   end |   16 | HMAC-SHA256 over everything before it, truncated
 //
 // A scene packet makes every peer that has a scene of that name activate its
@@ -147,6 +151,8 @@ void light_api_get_persistent_mode(char *out, size_t out_len);
 #define SW_TIMED_BODY_LEN   9    // start time (8) + flags (1)
 #define SW_STATE_BODY_LEN   34   // state (6) + changed (1) + counts (4 x 4) + scene start (10) + S (1)
 #define SW_STATE_RUN_LEN    9    // after the scene name: start time (8) + flags (1), as kind 3
+#define SW_STATE_TUNES_LEN  4    // then the tune count
+#define SW_TUNES_AGAIN      0x01 // kind 2 flags: no change, sent again for a member that is behind
 #define SW_RUN_ON           0x01 // kind 3 and kind 4 flags: switch on
 #define SW_RUN_ACTIVE       0x02 // kind 4 flags: the scene is a run from that start
 #define SW_STATE_TELLING    0x80 // in the changed byte: nothing was changed, the sender only tells
@@ -226,6 +232,10 @@ typedef struct {
     bool     k1_held;
     uint32_t k1_seq;
     int64_t  k1_due_ms;      // nothing came behind it by then
+    // The tune count of its last kind 2: one change goes out as several
+    // packets when the effect has many tunes, and counts once.
+    bool     tunes_seen;
+    uint32_t tunes_ver;
 } swarm_dedupe_entry_t;
 
 #define SW_DEDUPE_SIZE 16
@@ -339,6 +349,10 @@ static int64_t s_tell_at_ms;    // 0: nothing to tell
 #define SW_CHECK_MS        10000
 #define SW_CHECK_SPREAD_MS 5000
 static int64_t s_check_at_ms;   // 0: not set yet (worker only)
+// Tune changes this lamp knows of (swarm_ver.h); tunes due out again for a
+// member that is behind, 0: none (worker only).
+static uint32_t s_tunes_ver;
+static int64_t  s_tunes_again_at_ms;
 
 static void check_later(int64_t now)
 {
@@ -1124,8 +1138,9 @@ static void swarm_broadcast_timed(const char *name, int64_t start_ms, bool on)
 #endif
 
 // Sends the effect's CURRENT tune values (not just what changed), split over
-// as many packets as needed.
-static void swarm_broadcast_params(const char *effect)
+// as many packets as needed, each with the tune count. again: no change, they
+// go to a member that is behind.
+static void swarm_broadcast_params(const char *effect, bool again)
 {
     if (!s_member || !s_enabled || !effect[0]) return;
     size_t en = strlen(effect);
@@ -1138,6 +1153,7 @@ static void swarm_broadcast_params(const char *effect)
     cJSON *items = root ? cJSON_GetObjectItem(root, "items") : NULL;
     if (!cJSON_IsArray(items) || cJSON_GetArraySize(items) == 0) { cJSON_Delete(root); return; }
 
+    if (!again) s_tunes_ver++;
     uint8_t buf[SW_MAX_PACKET_LEN];
     const cJSON *it = items->child;
     while (it) {
@@ -1153,7 +1169,7 @@ static void swarm_broadcast_params(const char *effect)
             if (!cJSON_IsString(n) || !cJSON_IsNumber(v)) continue;
             size_t k = strlen(n->valuestring);
             if (k == 0 || k > SW_MAX_PARAM_NAME) continue;
-            if (off + 1 + k + 4 + SW_HMAC_LEN > SW_MAX_PACKET_LEN) break;   // next packet
+            if (off + 1 + k + 4 + 5 + SW_HMAC_LEN > SW_MAX_PACKET_LEN) break;   // next packet
             buf[off++] = (uint8_t)k;
             memcpy(buf + off, n->valuestring, k); off += k;
             float f = (float)v->valuedouble;
@@ -1162,6 +1178,8 @@ static void swarm_broadcast_params(const char *effect)
         }
         if (count == 0) break;
         buf[count_at] = count;
+        for (int i = 0; i < 4; i++) buf[off++] = (uint8_t)(s_tunes_ver >> (8 * i));
+        buf[off++] = again ? SW_TUNES_AGAIN : 0;
         swarm_send_ext(buf, off);
     }
     cJSON_Delete(root);
@@ -1329,14 +1347,15 @@ static void swarm_apply_timed(const char *name, const uint8_t *body)
 }
 #endif
 
-// Body after the effect name: count, then [len][name][f32] entries.
-static void swarm_apply_params(const char *effect, const uint8_t *p, size_t len)
+// Body after the effect name: count, then [len][name][f32] entries. Returns
+// where the entries end.
+static size_t swarm_apply_params(const char *effect, const uint8_t *p, size_t len)
 {
-    if (len < 1) return;
+    if (len < 1) return len;
     uint8_t count = p[0];
     size_t off = 1;
     cJSON *obj = cJSON_CreateObject();
-    if (!obj) return;
+    if (!obj) return len;
     for (uint8_t i = 0; i < count; i++) {
         if (off >= len) break;
         uint8_t k = p[off++];
@@ -1349,12 +1368,25 @@ static void swarm_apply_params(const char *effect, const uint8_t *p, size_t len)
     }
     char *json = cJSON_PrintUnformatted(obj);
     cJSON_Delete(obj);
-    if (!json) return;
+    if (!json) return off;
     s_applying = true;
     // Not found here: ignored. Not saved (storage full): followed all the same.
     if (js_api_not_saved(js_api_apply_params(effect, json, strlen(json)))) js_api_params_live(effect, json);
     s_applying = false;
     free(json);
+    return off;
+}
+
+// The tune count after a member's kind 2 (none from lamps up to 2.9.0).
+static void tunes_heard(const uint8_t origin[6], const uint8_t *p, size_t len, int64_t at_ms)
+{
+    if (len != 5) return;
+    uint32_t theirs = (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+    swarm_dedupe_entry_t *e = swarm_dedupe_find(origin);
+    if (e && e->tunes_seen && e->tunes_ver == theirs) return;   // the same change, its next packet
+    if (e) { e->tunes_seen = true; e->tunes_ver = theirs; }
+    if (swarm_ver_tunes_heard(&s_tunes_ver, theirs, !(p[4] & SW_TUNES_AGAIN))) tell_soon(at_ms);
+    if (theirs >= s_tunes_ver) s_tunes_again_at_ms = 0;   // a member has sent them: no need here
 }
 
 // The scene start a member's kind 4 names, against the one known here (a
@@ -1425,6 +1457,24 @@ static int32_t take_held_scenes(void)
 }
 #endif
 
+// The tune count in a member's kind 4, against ours: one that is behind is
+// sent the tunes, one that knows more is asked for them. Only for the effect
+// both play (the tunes of another are no use to it), and never in a run: a
+// kind 2 ends a member's run.
+static void tunes_compared(uint8_t mode, const char *effect, uint32_t theirs, int64_t at_ms)
+{
+    if (theirs == s_tunes_ver || mode != 1) return;
+#ifdef CONFIG_PLAIIIN_TIMED_SCENES
+    if (scene_run_active() || s_timed_pending) return;
+#endif
+    swarm_snapshot_t own;
+    swarm_read_state(&own);
+    if (own.mode != 1 || strcmp(own.name, effect) != 0) return;
+    if (theirs > s_tunes_ver) tell_soon(at_ms);
+    else if (!s_tunes_again_at_ms)
+        s_tunes_again_at_ms = at_ms + SW_TELL_MIN_MS + (int64_t)(esp_random() % SW_TELL_SPREAD_MS);
+}
+
 // Kind 4: a member's state, with what it changed and what it knows. False:
 // malformed or not for now, nothing done.
 static bool swarm_handle_state(const uint8_t origin[6], uint32_t seq, uint8_t hop, const char *name,
@@ -1451,6 +1501,8 @@ static bool swarm_handle_state(const uint8_t origin[6], uint32_t seq, uint8_t ho
     scene[sc[10]] = 0;
     const uint8_t *run = sc + 11 + sc[10];
     bool in_run = (run[8] & SW_RUN_ACTIVE) != 0;
+    const uint8_t *tv = run + SW_STATE_RUN_LEN;
+    uint32_t tunes = (uint32_t)tv[0] | ((uint32_t)tv[1] << 8) | ((uint32_t)tv[2] << 16) | ((uint32_t)tv[3] << 24);
     int later = scene_start_heard(origin, seq, &start, scene, in_run ? run : NULL, at_ms);
     // The kind 4 of a timed start: the run sets the look, and there is
     // nothing else in it to take.
@@ -1475,6 +1527,7 @@ static bool swarm_handle_state(const uint8_t origin[6], uint32_t seq, uint8_t ho
     unsigned same = order_heard(&pkt, at_ms, &known, skip, &taken);
     if (later < 0) tell_soon(at_ms);   // after order_heard(): a member's telling cancels a tell there
     if (!known.telling || taken) swarm_apply(&pkt, same);
+    tunes_compared(body[5], name, tunes, at_ms);   // as sent: order_heard() marks the parts kept here
     return true;
 }
 
@@ -1499,7 +1552,7 @@ static void swarm_handle_rx_ext(const swarm_rx_item_t *item)
     if (kind == SW_KIND_SCENE && name_at + nlen != hdr_len) return;   // exact length
     if (kind == SW_KIND_STATE) {
         size_t at = name_at + nlen + SW_STATE_BODY_LEN;   // the scene name, then the run
-        if (at > hdr_len || d[at - 1] > SW_MAX_NAME_LEN || at + d[at - 1] + SW_STATE_RUN_LEN != hdr_len) return;
+        if (at > hdr_len || d[at - 1] > SW_MAX_NAME_LEN || at + d[at - 1] + SW_STATE_RUN_LEN + SW_STATE_TUNES_LEN != hdr_len) return;
     }
 #ifdef CONFIG_PLAIIIN_TIMED_SCENES
     if (kind == SW_KIND_TIMED && name_at + nlen + SW_TIMED_BODY_LEN != hdr_len) return;   // exact length
@@ -1561,7 +1614,10 @@ static void swarm_handle_rx_ext(const swarm_rx_item_t *item)
         swarm_apply_timed(name, d + name_at + nlen);
 #endif
     } else {
-        swarm_apply_params(name, d + name_at + nlen, hdr_len - (name_at + nlen));
+        const uint8_t *p = d + name_at + nlen;
+        size_t plen = hdr_len - (name_at + nlen);
+        size_t end = swarm_apply_params(name, p, plen);
+        tunes_heard(origin, p + end, plen - end, item->at_ms);
     }
     if (kind != SW_KIND_PARAMS) scene_api_unlock();
     s_applied++;
@@ -1717,6 +1773,7 @@ static size_t swarm_pack_state(uint8_t *out, uint32_t seq, const swarm_snapshot_
 #endif
     for (int i = 0; i < 8; i++) out[off++] = (uint8_t)(t >> (8 * i));
     out[off++] = flags;
+    for (int i = 0; i < 4; i++) out[off++] = (uint8_t)(s_tunes_ver >> (8 * i));
     return swarm_seal_ext(out, off);
 }
 
@@ -1828,6 +1885,8 @@ static void worker_end(void)
     s_own_look_parts = 0;
     s_tell_at_ms = 0;
     s_check_at_ms = 0;
+    s_tunes_ver = 0;
+    s_tunes_again_at_ms = 0;
     vQueueDelete(s_rx_queue);
     s_rx_queue = NULL;
     s_worker_task_handle = NULL;
@@ -1878,7 +1937,7 @@ static void swarm_worker_task(void *arg)
                 s_params_pending = false;
                 taskEXIT_CRITICAL(&s_ext_lock);
                 if (flushed) vTaskDelay(pdMS_TO_TICKS(30));
-                swarm_broadcast_params(name);
+                swarm_broadcast_params(name, false);
                 flushed = true;
             }
             if (flushed) vTaskDelay(pdMS_TO_TICKS(30));   // one frame out before the next
@@ -1963,7 +2022,26 @@ static void swarm_worker_task(void *arg)
             memcpy(name, s_params_name, sizeof(name));
             s_params_pending = false;
             taskEXIT_CRITICAL(&s_ext_lock);
-            swarm_broadcast_params(name);
+            swarm_broadcast_params(name, false);
+        }
+
+        // Tunes for a member that is behind, unless a change of them, or a
+        // run, comes first.
+        if (s_tunes_again_at_ms) {
+            int64_t now = now_ms();
+            bool quiet = !s_params_pending;
+#ifdef CONFIG_PLAIIIN_TIMED_SCENES
+            if (s_timed_pending || scene_run_active()) quiet = false;
+#endif
+            if (!quiet) s_tunes_again_at_ms = 0;
+            else if (now >= s_tunes_again_at_ms) {
+                s_tunes_again_at_ms = 0;
+                swarm_snapshot_t own;
+                swarm_read_state(&own);
+                if (own.mode == 1 && own.name[0]) swarm_broadcast_params(own.name, true);
+            } else if (s_tunes_again_at_ms - now < wait_ms) {
+                wait_ms = (int32_t)(s_tunes_again_at_ms - now);
+            }
         }
 
         // The swarm's check (see SW_CHECK_MS); dropped below like any tell if
