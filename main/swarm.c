@@ -91,6 +91,9 @@ void light_api_get_persistent_mode(char *out, size_t out_len);
 //       |    6 | u32 LE, and the MAC of the lamp that made it (swarm_ver.h)
 //       |    1 | scene name length S (0-32; 0: no scene)
 //       |    S | scene name
+//       |    8 | the run that scene is, if it is a timed one: its start
+//       |    1 | time and flags, as in kind 3; flags bit 1: a run (none:
+//               all 9 bytes 0)
 //   end |   16 | HMAC-SHA256 over everything before it, truncated
 //
 // A scene packet makes every peer that has a scene of that name activate its
@@ -119,10 +122,11 @@ void light_api_get_persistent_mode(char *out, size_t out_len);
 // on every member, whenever and in whatever order the packets arrive. A plain
 // start is a kind 1 with its kind 4 30 ms behind it; a member that knows the
 // sender sends kind 4 holds the kind 1 for that (a lost kind 1 is no loss: the
-// kind 4 names the scene). A timed start has its kind 3 behind it instead, and
-// both are taken on arrival as from any member. A kind 1 nothing comes behind
-// for is not taken: the member tells what it knows, and one that knows a
-// later start answers.
+// kind 4 names the scene). A timed start is a kind 1, its kind 3, and its
+// kind 4 30 ms behind that, which names the run as well: a member holds the
+// kind 1 and kind 3 for it in the same way. A start nothing comes behind for
+// is not taken: the member tells what it knows, and one that knows a later
+// start answers (with its run, if it is in one, which the member joins).
 //
 // NOTE the HMAC-covered region INCLUDES the hop byte (offset 23) — a
 // relayer that flips hop 0->1 therefore MUST recompute the tag over the
@@ -142,6 +146,9 @@ void light_api_get_persistent_mode(char *out, size_t out_len);
 #define SW_KIND_STATE       4
 #define SW_TIMED_BODY_LEN   9    // start time (8) + flags (1)
 #define SW_STATE_BODY_LEN   34   // state (6) + changed (1) + counts (4 x 4) + scene start (10) + S (1)
+#define SW_STATE_RUN_LEN    9    // after the scene name: start time (8) + flags (1), as kind 3
+#define SW_RUN_ON           0x01 // kind 3 and kind 4 flags: switch on
+#define SW_RUN_ACTIVE       0x02 // kind 4 flags: the scene is a run from that start
 #define SW_STATE_TELLING    0x80 // in the changed byte: nothing was changed, the sender only tells
 #define SW_BARE_SNAPSHOTS   3    // so many v1 snapshots in a row without a state packet: older firmware
 #define SW_MAX_PARAM_NAME   32
@@ -214,18 +221,15 @@ typedef struct {
     uint32_t state_seq;      // of the last one taken
     bool     snap_relayed;   // the snapshot that goes with it was passed on
     uint8_t  bare;           // snapshots taken since, with no state packet
-    // Its scene packet (kind 1), held until what comes behind it says how it
-    // is taken: see swarm_handle_rx_ext().
+    // Its scene start (kind 1, and kind 3 if timed), held until its kind 4
+    // says how it is taken: see swarm_handle_rx_ext().
     bool     k1_held;
-    bool     k1_relayed;
     uint32_t k1_seq;
-    int64_t  k1_at_ms;       // arrival
     int64_t  k1_due_ms;      // nothing came behind it by then
-    char     k1_name[SW_MAX_NAME_LEN + 1];
 } swarm_dedupe_entry_t;
 
 #define SW_DEDUPE_SIZE 16
-#define SW_HELD_MS     300   // a member's kind 1 waits so long for what comes behind it
+#define SW_HELD_MS     300   // a member's scene start waits so long for its kind 4
 
 // -----------------------------------------------------------------------------
 // State — all of this (except the counters, which have documented multi-task
@@ -355,6 +359,7 @@ static scene_start_t s_followed;    // the member's scene followed last
 #ifdef CONFIG_PLAIIIN_TIMED_SCENES
 static bool    s_scene_timed;      // the scene last announced is a timed one (s_timed_...)
 static int64_t s_run_start_ms;     // start time of the last timed start sent or followed
+static bool    s_run_on;           // and whether it switches on
 #endif
 
 static swarm_dedupe_entry_t s_dedupe[SW_DEDUPE_SIZE];
@@ -987,12 +992,18 @@ static size_t swarm_pack_ext_header(uint8_t *out, uint32_t seq)
     return off;
 }
 
-static void swarm_send_ext(uint8_t *buf, size_t off)
+// Appends the HMAC; returns the packet's length.
+static size_t swarm_seal_ext(uint8_t *buf, size_t off)
 {
     uint8_t tag[SW_HMAC_LEN];
     swarm_hmac(s_key_raw, buf, off, tag);
     memcpy(buf + off, tag, SW_HMAC_LEN);
-    swarm_send_own(buf, off + SW_HMAC_LEN);
+    return off + SW_HMAC_LEN;
+}
+
+static void swarm_send_ext(uint8_t *buf, size_t off)
+{
+    swarm_send_own(buf, swarm_seal_ext(buf, off));
 }
 
 // Whether a packet (its sequence number, its arrival) comes right behind `st`.
@@ -1061,6 +1072,14 @@ static void swarm_broadcast_scene(const char *name)
 }
 
 #ifdef CONFIG_PLAIIIN_TIMED_SCENES
+static size_t swarm_pack_state(uint8_t *out, uint32_t seq, const swarm_snapshot_t *st, uint8_t changed,
+                               const uint32_t ver[PARTS], const swarm_ver_start_t *start, const char *scene);
+
+// Kind 3, and kind 4 30 ms behind it: the start this is and its run, which
+// settles the start on members that send kind 4. Kind 4 alone, no snapshot:
+// on a member on older firmware that would end the run. Sent as one pair, so
+// that the late copies hold both: a lost kind 3 is not healed by any later
+// packet on such a member, the copies are what gets it there.
 static void swarm_broadcast_timed(const char *name, int64_t start_ms, bool on)
 {
     if (!s_member || !s_enabled) return;
@@ -1072,10 +1091,22 @@ static void swarm_broadcast_timed(const char *name, int64_t start_ms, bool on)
     buf[off++] = (uint8_t)n;
     memcpy(buf + off, name, n); off += n;
     s_run_start_ms = start_ms;
+    s_run_on = on;
     uint64_t t = start_ms > 0 ? (uint64_t)start_ms : 0;
     for (int i = 0; i < 8; i++) buf[off++] = (uint8_t)(t >> (8 * i));
-    buf[off++] = on ? 1 : 0;
-    swarm_send_ext(buf, off);   // a lost kind 3 is not healed by any later packet: the copies are what gets it there
+    buf[off++] = on ? SW_RUN_ON : 0;
+    size_t len = swarm_seal_ext(buf, off);
+
+    uint32_t ver[PARTS];
+    taskENTER_CRITICAL(&s_ext_lock);
+    memcpy(ver, s_ver, sizeof(ver));
+    taskEXIT_CRITICAL(&s_ext_lock);
+    swarm_snapshot_t sent;
+    swarm_read_state(&sent);
+    uint8_t state[SW_MAX_PACKET_LEN];
+    size_t state_len = swarm_pack_state(state, swarm_next_seq(), &sent, SWARM_SCENE, ver, &s_scene_start,
+                                        s_scene_named);
+    swarm_send_own2(buf, len, state, state_len);
 }
 #endif
 
@@ -1219,8 +1250,8 @@ static bool scene_heard(const uint8_t origin[6], uint32_t seq, bool relayed, uin
     }
     if (follow) {
         follow_start(&start, gone, at_ms);
-        // Taken on arrival: a member on older firmware, a timed start, a kind 1
-        // whose kind 4 is lost. Counted as the start after the one known here,
+        // Taken on arrival: a member on older firmware, or one not heard to
+        // send kind 4 yet. Counted as the start after the one known here,
         // as on the members that are in step; but as one made at the same
         // moment if it replaces a start of ours just sent, which was counted
         // already. Its kind 3 behind its kind 1 is the same start.
@@ -1276,6 +1307,7 @@ static void swarm_apply_timed(const char *name, const uint8_t *body)
     if (start_ms && start_ms == s_run_start_ms && scene_run_name(running, sizeof(running))
         && strcmp(running, name) == 0) return;   // announced again: this very run
     s_run_start_ms = start_ms;
+    s_run_on = on;
     s_applying = true;
     const char *why = "";
     int st = scene_api_activate_swarm(name, true, start_ms, on, &why);
@@ -1314,10 +1346,11 @@ static void swarm_apply_params(const char *effect, const uint8_t *p, size_t len)
 
 // The scene start a member's kind 4 names, against the one known here (a
 // scene being started here counts as one more). Above 0: the member's is the
-// later one, and its scene is followed now; 0: the same; below 0: ours is the
-// later one, and the member is to be told.
+// later one, and its scene is followed now (`run`: its run, the 9 bytes as in
+// kind 3, or NULL); 0: the same; below 0: ours is the later one, and the
+// member is to be told.
 static int scene_start_heard(const uint8_t origin[6], uint32_t seq, const swarm_ver_start_t *start,
-                             const char *scene, int64_t at_ms)
+                             const char *scene, const uint8_t *run, int64_t at_ms)
 {
     // Not while a start here is under way: it is decided on a known start.
     scene_api_lock();
@@ -1339,24 +1372,20 @@ static int scene_start_heard(const uint8_t origin[6], uint32_t seq, const swarm_
         swarm_order_take(&s_order[PART_SCENE], origin, scene, at_ms);
         // Its copy here sets the look; the packet's parts follow the usual
         // rules (a member that missed "on" must not switch this lamp off).
+        // A timed copy here starts from the member's start time instead.
         if (strcmp(current, scene) != 0) swarm_apply_scene(scene);
+#ifdef CONFIG_PLAIIIN_TIMED_SCENES
+        if (run) swarm_apply_timed(scene, run);
+#else
+        (void)run;
+#endif
     }
     scene_api_unlock();
     return cmp;
 }
 
 #ifdef CONFIG_PLAIIIN_TIMED_SCENES
-// A member's held kind 1, taken now as it arrived (see swarm_handle_rx_ext()).
-static void take_held_scene(swarm_dedupe_entry_t *e)
-{
-    e->k1_held = false;
-    scene_api_lock();
-    if (scene_heard(e->mac, e->k1_seq, e->k1_relayed, SW_KIND_SCENE, e->k1_name, e->k1_at_ms))
-        swarm_apply_scene(e->k1_name);
-    scene_api_unlock();
-}
-
-// Held kind 1 packets nothing has come behind for in SW_HELD_MS: their kind 4
+// Held scene starts nothing has come behind for in SW_HELD_MS: their kind 4
 // is lost (a member cancels its late copies as soon as it hears another).
 // Taken as they arrived, such a start could undo one that counts, so this
 // lamp tells what it knows instead: a member that knows a later start answers
@@ -1406,12 +1435,20 @@ static bool swarm_handle_state(const uint8_t origin[6], uint32_t seq, uint8_t ho
     char scene[SW_MAX_NAME_LEN + 1];
     memcpy(scene, sc + 11, sc[10]);
     scene[sc[10]] = 0;
+    const uint8_t *run = sc + 11 + sc[10];
+    bool in_run = (run[8] & SW_RUN_ACTIVE) != 0;
+    int later = scene_start_heard(origin, seq, &start, scene, in_run ? run : NULL, at_ms);
+    // The kind 4 of a timed start: the run sets the look, and there is
+    // nothing else in it to take.
+    if (in_run && (known.changed & SWARM_SCENE)) {
+        if (later < 0) tell_soon(at_ms);
+        return true;
+    }
 #ifdef CONFIG_PLAIIIN_TIMED_SCENES
     // A run's look is its own, and a state that only tells is no change made
     // by hand: it must not end the run as a snapshot does.
-    if (known.telling && scene_run_active()) return false;
+    if (known.telling && scene_run_active()) return later > 0;
 #endif
-    int later = scene_start_heard(origin, seq, &start, scene, at_ms);
     unsigned skip = 0;
     if (later < 0 && strcmp(scene, s_scene_named) != 0) {
         // Its scene is from an older start than ours, and so is its look: what
@@ -1447,8 +1484,8 @@ static void swarm_handle_rx_ext(const swarm_rx_item_t *item)
     if (nlen == 0 && kind != SW_KIND_SCENE && kind != SW_KIND_STATE) return;   // L = 0: "no scene", no effect
     if (kind == SW_KIND_SCENE && name_at + nlen != hdr_len) return;   // exact length
     if (kind == SW_KIND_STATE) {
-        size_t at = name_at + nlen + SW_STATE_BODY_LEN;   // the scene name
-        if (at > hdr_len || d[at - 1] > SW_MAX_NAME_LEN || at + d[at - 1] != hdr_len) return;
+        size_t at = name_at + nlen + SW_STATE_BODY_LEN;   // the scene name, then the run
+        if (at > hdr_len || d[at - 1] > SW_MAX_NAME_LEN || at + d[at - 1] + SW_STATE_RUN_LEN != hdr_len) return;
     }
 #ifdef CONFIG_PLAIIIN_TIMED_SCENES
     if (kind == SW_KIND_TIMED && name_at + nlen + SW_TIMED_BODY_LEN != hdr_len) return;   // exact length
@@ -1482,26 +1519,18 @@ static void swarm_handle_rx_ext(const swarm_rx_item_t *item)
         return;
     }
 #ifdef CONFIG_PLAIIIN_TIMED_SCENES
-    // Scene packets from a member that sends state packets wait for what
-    // comes behind them. A plain start: its kind 4, which settles which start
-    // counts (see scene_start_heard()); a timed one: its kind 3, and the two
-    // are taken on arrival, as from any member; nothing within SW_HELD_MS:
-    // see take_held_scenes().
+    // A scene start (kind 1, and kind 3 if it is timed) from a member that
+    // sends state packets waits for its kind 4, which settles which start
+    // counts and names the scene and its run (see scene_start_heard());
+    // nothing within SW_HELD_MS: see take_held_scenes().
     if (kind != SW_KIND_PARAMS) {
         swarm_dedupe_entry_t *e = swarm_dedupe_find(origin);
-        if (e && e->k1_held) {
-            if (kind == SW_KIND_TIMED && seq == e->k1_seq + 1) take_held_scene(e);   // a timed start
-            else e->k1_held = false;   // a newer start of that member's replaces it
-        }
-        if (kind == SW_KIND_SCENE && e && e->states) {
+        if (e && e->states) {
             e->k1_held = true;
-            e->k1_relayed = hop > 0;
             e->k1_seq = seq;
-            e->k1_at_ms = item->at_ms;
             // From now, not from its arrival: the worker may have been busy,
             // and what comes behind it is still in the queue.
             e->k1_due_ms = esp_timer_get_time() / 1000 + SW_HELD_MS;
-            snprintf(e->k1_name, sizeof(e->k1_name), "%s", name);
             if (hop == 0) swarm_relay(item, hdr_len);
             return;
         }
@@ -1663,10 +1692,18 @@ static size_t swarm_pack_state(uint8_t *out, uint32_t seq, const swarm_snapshot_
     size_t sn = strlen(scene);
     out[off++] = (uint8_t)sn;
     memcpy(out + off, scene, sn); off += sn;
-    uint8_t tag[SW_HMAC_LEN];
-    swarm_hmac(s_key_raw, out, off, tag);
-    memcpy(out + off, tag, SW_HMAC_LEN);
-    return off + SW_HMAC_LEN;
+    uint64_t t = 0;
+    uint8_t flags = 0;
+#ifdef CONFIG_PLAIIIN_TIMED_SCENES
+    char running[SW_MAX_NAME_LEN + 1];
+    if (sn && scene_run_name(running, sizeof(running)) && strcmp(running, scene) == 0) {
+        t = s_run_start_ms > 0 ? (uint64_t)s_run_start_ms : 0;
+        flags = SW_RUN_ACTIVE | (s_run_on ? SW_RUN_ON : 0);
+    }
+#endif
+    for (int i = 0; i < 8; i++) out[off++] = (uint8_t)(t >> (8 * i));
+    out[off++] = flags;
+    return swarm_seal_ext(out, off);
 }
 
 // Announces this lamp's state: the state packet, and the v1 snapshot for
@@ -1847,7 +1884,8 @@ static void swarm_worker_task(void *arg)
 
 #ifdef CONFIG_PLAIIIN_TIMED_SCENES
         // After the name packet: a member on older firmware activates the
-        // start look from that; one with the player starts the run from this.
+        // start look from that; one with the player starts the run from this
+        // (and from the kind 4 sent with it, if it sends kind 4 itself).
         // Not right behind it: ESP-NOW frames should not be sent before the
         // previous one is out, and a lost kind 3 is not healed by any later
         // packet. The origin's start is 500 ms ahead.
@@ -1914,11 +1952,13 @@ static void swarm_worker_task(void *arg)
 
         // A member that was behind is told, unless an announcement is on its
         // way that says it all, or a scene is: its start must not be crossed.
+        // Also during a run: the kind 4 names it, and a member that is in a
+        // run takes nothing else from one that only tells.
         if (s_tell_at_ms) {
             int64_t now = now_ms();
             bool quiet = !s_tx_pending && !s_scene_pending;
 #ifdef CONFIG_PLAIIIN_TIMED_SCENES
-            if (s_timed_pending || scene_run_active()) quiet = false;
+            if (s_timed_pending) quiet = false;
 #endif
             if (!quiet) s_tell_at_ms = 0;
             else if (now >= s_tell_at_ms && now - s_told_at_ms < SW_TELL_PAUSE_MS) s_tell_at_ms = s_told_at_ms + SW_TELL_PAUSE_MS;

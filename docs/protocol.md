@@ -643,7 +643,7 @@ and HMAC rules.
 | 24 | 1 | kind | `1` = scene activated, `2` = tunes, `3` = timed scene started, `4` = state (after 2.9.0) |
 | 25 | 1 | name length (L) | `1`–`32`; in kind 1, `0` = "the scene ended"; in kind 4, `0` = no effect |
 | 26 | L | name | scene name (kinds 1 and 3) or effect name (kinds 2 and 4), ASCII, no NUL |
-| 26+L | … | body | kind 1: none. Kind 2: `count` (1 byte), then `count` × [`len` (1 byte, 1–32), param name, value as float32 LE]. Kind 3: start time (8 bytes, unix ms, u64 LE; `0` = none), then flags (1 byte; bit 0 = switch on). Kind 4: on, r, g, b, brightness, mode (6 bytes, as v1 bytes 24–29), changed (1 byte: bit 0 effect/mode, 1 colour, 2 brightness, 3 on/off, 4 this is a scene's look; bit 7 = nothing changed, the sender only tells what it knows), then 4 × u32 LE: how many changes of effect/mode, colour, brightness and on/off the sender knows of, then the scene start its scene comes from: its count (u32 LE) and the MAC of the lamp that made it (6 bytes), then the scene name's length S (1 byte, 0–32; `0` = no scene) and the name |
+| 26+L | … | body | kind 1: none. Kind 2: `count` (1 byte), then `count` × [`len` (1 byte, 1–32), param name, value as float32 LE]. Kind 3: start time (8 bytes, unix ms, u64 LE; `0` = none), then flags (1 byte; bit 0 = switch on). Kind 4: on, r, g, b, brightness, mode (6 bytes, as v1 bytes 24–29), changed (1 byte: bit 0 effect/mode, 1 colour, 2 brightness, 3 on/off, 4 this is a scene's look; bit 7 = nothing changed, the sender only tells what it knows), then 4 × u32 LE: how many changes of effect/mode, colour, brightness and on/off the sender knows of, then the scene start its scene comes from: its count (u32 LE) and the MAC of the lamp that made it (6 bytes), then the scene name's length S (1 byte, 0–32; `0` = no scene) and the name, then the run that scene is if it is a timed one: start time (8 bytes, as kind 3) and flags (1 byte; bit 0 = switch on, bit 1 = a run from that start; all 9 bytes `0` when it is none) |
 | end | 16 | HMAC | over everything before it, as v1 |
 
 - **Scene (kind 1):** sent when a scene is activated. A receiver that has a
@@ -671,8 +671,8 @@ and HMAC rules.
   moment* apply). A part its sender did not change is only what the sender
   knows: taken when the sender's count is higher than the receiver's; kept
   when it is lower, and the receiver then sends a kind 4 with bit 7 set
-  0.15–0.45 s later (at most one a second, not while a scene start or a
-  timed run is on), which changes nothing on a member that knows as much and
+  0.15–0.45 s later (at most one a second, not while a scene start is
+  under way), which changes nothing on a member that knows as much and
   brings one that is behind up to date. Equal counts of 0: the sender's
   value is taken (as up to 2.9.0, a new swarm takes the state of the lamp
   changed first); equal counts above 0 and different values: the lamp with
@@ -691,23 +691,27 @@ and HMAC rules.
   knowing of the other; with equal counts they were made at the same moment
   and the one from the higher MAC address counts. A member that hears of a
   later start than its own follows it (activates its copy and takes the look
-  of the kind 4); one that knows a later one keeps it, takes only what the
+  of the kind 4; a timed copy starts its run from the start time the kind 4
+  names); one that knows a later one keeps it, takes only what the
   sender changed since, and tells the sender as above. A plain scene start
-  is kind 1 with its kind 4 about 30 ms behind it; a member that has heard
-  kind 4 from the origin holds the kind 1 until then (or until the origin's
-  kind 3: a timed start, taken as up to 2.9.0). If nothing comes within
-  0.3 s, the member does not take the kind 1 either: it sends a kind 4 with
-  bit 7, and a member that knows a later start answers in the same way.
+  is kind 1 with its kind 4 about 30 ms behind it, a timed one kind 1, kind
+  3 and its kind 4 about 30 ms behind that; a member that has heard kind 4
+  from the origin holds the kind 1 and kind 3 until then. If nothing comes
+  within 0.3 s, the member does not take them either: it sends a kind 4 with
+  bit 7, and a member that knows a later start answers in the same way (one
+  in a timed run, too: its kind 4 names the run, which the member joins).
   Arrival times used to decide, and with three lamps one now and then ended
   on another scene or without the scene's name: a start made after following
   another member's arrived late through a relay and was taken for a
   crossing, a lost kind 1 left the look without its name, and a look was
-  taken apart from its scene.
+  taken apart from its scene. Timed starts were still decided that way in
+  the first firmware with kind 4.
 - **Timed scene started (kind 3, lamps with `timedScenes`):** a lamp that
   starts a [timed scene](#scenes-apiscenes) sends kind 1 with its name (a
   member on older firmware activates its own copy's start look from that,
   and ignores kind 3) and then kind 3 — and **no** v1 snapshot of the
-  start. A snapshot or tunes still waiting to go out from a change made just
+  start. Firmware after 2.9.0 sends a kind 4 about 30 ms behind kind 3
+  (above), and the copies of kind 3 below each have it behind them. A snapshot or tunes still waiting to go out from a change made just
   before the start (a brightness set, then the scene within 100 ms) are sent
   first, so they cannot end the members' new runs. Kind 3
   goes out, like every packet (see *Delivery* above), up to five times with

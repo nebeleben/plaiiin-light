@@ -3,6 +3,8 @@
 With two lamps the one whose scene doesn't count has gone over to the other
 scene before its own look is sent. A third lamp still got that look after it
 had followed the scene that counts, and showed it, or lost the scene's name.
+Timed scenes too: a lamp that heard the last start only through another
+lamp kept the one before it.
 
 Needs three unpaired test lamps, LAMP_HOST, LAMP_HOST2 and LAMP_HOST3 (skipped
 otherwise) with three effects in common. The swarm is a throwaway one; the
@@ -52,7 +54,8 @@ def lamps(lamp, lamp2):  # noqa: F811
                 l.post("/api/power", json={"on": s["on"]})
 
 
-def test_three_scenes_started_at_the_same_moment_end_as_one(lamps):
+@pytest.mark.parametrize("timed", [False, True])
+def test_three_scenes_started_at_the_same_moment_end_as_one(lamps, timed):
     per_lamp = [{e["name"] for e in l.get("/api/js").json()["effects"] if e["source"] == "script"}
                 for l in lamps]
     effects = sorted(n for n in set.intersection(*per_lamp) if n != "noop")[:3]
@@ -63,6 +66,8 @@ def test_three_scenes_started_at_the_same_moment_end_as_one(lamps):
     try:
         for name, effect, brightness in looks:
             doc = {"mode": "js", "script": effect, "color": [brightness, 100, 200], "brightness": brightness}
+            if timed:   # a minute long: still running when it is looked at
+                doc["cues"] = [{"at": 60, "brightness": brightness}]
             for l in lamps:
                 r = l.put(f"/api/scenes/{name}", json=doc)
                 assert r.status_code == 200, r.text
@@ -81,9 +86,11 @@ def test_three_scenes_started_at_the_same_moment_end_as_one(lamps):
             for t in threads:
                 t.join()
             time.sleep(2.8)
-            shown = [(s["scene"], s["current"], s["brightness"]) for s in map(_state, lamps)]
-            if shown[0] not in looks or len(set(shown)) != 1:
-                apart.append((delays, shown))
+            states = list(map(_state, lamps))
+            shown = [(s["scene"], s["current"], s["brightness"]) for s in states]
+            running = [bool(s["timeline"]) for s in states]
+            if shown[0] not in looks or len(set(shown)) != 1 or running != [timed] * 3:
+                apart.append((delays, shown, running))
     finally:
         for l in lamps:
             for name in names:
