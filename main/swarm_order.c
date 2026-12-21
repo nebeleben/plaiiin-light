@@ -39,3 +39,8 @@ void swarm_order_note(swarm_order_t *o, const char *value)
 {
     snprintf(o->value, sizeof(o->value), "%s", value);
 }
+
+void swarm_order_take(swarm_order_t *o, const uint8_t origin[6], const char *value, int64_t at_ms)
+{
+    if (strcmp(o->value, value) != 0) change(o, origin, value, at_ms, false);
+}

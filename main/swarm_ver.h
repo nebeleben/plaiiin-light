@@ -2,6 +2,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include <string.h>
 
 // Who is behind when two members of a swarm differ in a part of the state
 // that neither has just changed.
@@ -46,3 +47,27 @@ swarm_ver_result_t swarm_ver_heard(uint32_t *mine, uint32_t theirs, bool differs
 // it. True if the sender's count is not ahead of ours, so it was behind when
 // it made the change: it is told the new count.
 bool swarm_ver_followed(uint32_t *mine, uint32_t theirs);
+
+// Which scene start is the later one. Arrival times can't tell: a start made
+// after the lamp had followed another member's could arrive within the window
+// of a crossing (only a relayed copy got through) and lose to it on one lamp,
+// and a lamp that lost the scene packet took the look without the name.
+//
+// So every member knows the start its scene comes from: how many scene starts
+// in the swarm the lamp that made it knew of, plus one, and that lamp's MAC
+// address. A start made here counts one more than the one known here. Of two
+// starts the one with the higher count is the later (it was made knowing of
+// the other); with equal counts they were made at the same moment, and the
+// one from the higher MAC address counts. A member that knows an older start
+// takes the later one with its look; one that knows a later one keeps it and
+// tells the sender.
+typedef struct {
+    uint32_t count;     // 0: none known since joining
+    uint8_t  by[6];     // MAC address of the lamp that made it
+} swarm_ver_start_t;
+
+// Above 0: a is the later start; 0: the same one; below 0: b is.
+int swarm_ver_start_cmp(const swarm_ver_start_t *a, const swarm_ver_start_t *b);
+
+// A start made here (MAC own), after *known: *known becomes it.
+void swarm_ver_start_own(swarm_ver_start_t *known, const uint8_t own[6]);

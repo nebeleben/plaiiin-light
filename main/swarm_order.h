@@ -61,3 +61,7 @@ swarm_order_result_t swarm_order_heard(swarm_order_t *o, const uint8_t own[6], c
 // `value` was taken from a member that knew more (swarm_ver.h): noted, but no
 // change that another one can cross.
 void swarm_order_note(swarm_order_t *o, const char *value);
+
+// `value` from `origin` is taken at at_ms, settled otherwise (a later scene
+// start, swarm_ver.h): a change like a followed one.
+void swarm_order_take(swarm_order_t *o, const uint8_t origin[6], const char *value, int64_t at_ms);

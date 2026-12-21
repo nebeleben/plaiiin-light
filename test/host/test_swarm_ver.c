@@ -198,6 +198,102 @@ static void test_lamps_that_differ_with_equal_counts_end_alike(void)
     }
 }
 
+// --- scene starts ---------------------------------------------------------
+
+static void test_a_start_that_knew_of_more_is_the_later(void)
+{
+    swarm_ver_start_t a = { 3, { 0x84 } }, b = { 2, { 0xd0 } };
+    assert(swarm_ver_start_cmp(&a, &b) > 0);
+    assert(swarm_ver_start_cmp(&b, &a) < 0);
+    b.count = 3;   // made at the same moment: the higher MAC
+    assert(swarm_ver_start_cmp(&a, &b) < 0);
+    assert(swarm_ver_start_cmp(&b, &b) == 0);
+    swarm_ver_start_own(&a, (const uint8_t[6]){ 0x88 });
+    assert(a.count == 4 && a.by[0] == 0x88);
+}
+
+// Three lamps with scenes. A start goes out as a scene packet (lost on some
+// links) and a state packet with the start it comes from.
+#define LAMPS 3
+static struct { swarm_ver_start_t start; int scene; bool told; } sl[LAMPS];
+static const uint8_t SMAC[LAMPS][6] = { { 0x88 }, { 0x84 }, { 0xd0 } };   // like the two towers and the C5
+
+static void scenes_reset(void)
+{
+    memset(sl, 0, sizeof(sl));
+}
+
+static void scene_start(int at, int scene)
+{
+    swarm_ver_start_own(&sl[at].start, SMAC[at]);
+    sl[at].scene = scene;
+}
+
+// A state packet from `from` reaches `to`.
+static void scene_state(int from, int to)
+{
+    int cmp = swarm_ver_start_cmp(&sl[from].start, &sl[to].start);
+    if (cmp > 0) {
+        sl[to].start = sl[from].start;
+        sl[to].scene = sl[from].scene;
+    } else if (cmp < 0) {
+        sl[to].told = true;   // it tells the sender, with a state packet of its own
+    }
+}
+
+static void scenes_settle(void)
+{
+    for (int round = 0; round < 3; round++)
+        for (int from = 0; from < LAMPS; from++)
+            if (sl[from].told || round == 0) {
+                sl[from].told = false;
+                for (int to = 0; to < LAMPS; to++) if (to != from) scene_state(from, to);
+            }
+}
+
+static void test_a_start_made_after_following_another_wins_on_every_lamp(void)
+{
+    // Tower 0 starts 1; tower 1 follows it, then starts 2. The C5 started 3
+    // at first but followed 1, and hears of 2 late (a relayed copy only):
+    // by arrival time a crossing that tower 0 wins.
+    scenes_reset();
+    scene_start(2, 3);
+    scene_start(0, 1);
+    sl[2].start = (swarm_ver_start_t){ 0 };   // its own was never sent: it followed 1
+    scene_state(0, 1);
+    scene_state(0, 2);
+    scene_start(1, 2);
+    scene_state(1, 0);
+    scene_state(1, 2);
+    for (int i = 0; i < LAMPS; i++) assert(sl[i].scene == 2);
+}
+
+static void test_scenes_started_at_the_same_moment_end_as_one_in_any_order(void)
+{
+    // Every order in which the three state packets reach the others.
+    int orders[6][3] = { { 0, 1, 2 }, { 0, 2, 1 }, { 1, 0, 2 }, { 1, 2, 0 }, { 2, 0, 1 }, { 2, 1, 0 } };
+    for (int o = 0; o < 6; o++) {
+        scenes_reset();
+        for (int i = 0; i < LAMPS; i++) scene_start(i, i + 1);
+        for (int k = 0; k < LAMPS; k++)
+            for (int to = 0; to < LAMPS; to++) if (to != orders[o][k]) scene_state(orders[o][k], to);
+        scenes_settle();
+        for (int i = 0; i < LAMPS; i++) assert(sl[i].scene == 3);   // the C5's: the highest MAC
+    }
+}
+
+static void test_a_lamp_that_missed_a_start_gets_it_with_any_later_packet(void)
+{
+    scenes_reset();
+    scene_start(0, 1);
+    scene_state(0, 1);            // the C5 hears nothing of it
+    scene_state(1, 2);            // but tower 1 says what it knows
+    assert(sl[2].scene == 1);
+    scene_start(2, 2);            // and a start there now is the later one
+    scenes_settle();
+    for (int i = 0; i < LAMPS; i++) assert(sl[i].scene == 2);
+}
+
 int main(void)
 {
     test_a_member_that_knows_more_is_followed();
@@ -211,6 +307,10 @@ int main(void)
     test_a_lamp_that_started_again_takes_the_swarms_state();
     test_a_new_swarm_takes_the_state_of_the_lamp_changed_first();
     test_lamps_that_differ_with_equal_counts_end_alike();
-    printf("test_swarm_ver: 11 tests ok\n");
+    test_a_start_that_knew_of_more_is_the_later();
+    test_a_start_made_after_following_another_wins_on_every_lamp();
+    test_scenes_started_at_the_same_moment_end_as_one_in_any_order();
+    test_a_lamp_that_missed_a_start_gets_it_with_any_later_packet();
+    printf("test_swarm_ver: 15 tests ok\n");
     return 0;
 }

@@ -21,3 +21,15 @@ bool swarm_ver_followed(uint32_t *mine, uint32_t theirs)
     *mine += 1;
     return true;
 }
+
+int swarm_ver_start_cmp(const swarm_ver_start_t *a, const swarm_ver_start_t *b)
+{
+    if (a->count != b->count) return a->count > b->count ? 1 : -1;
+    return memcmp(a->by, b->by, sizeof(a->by));
+}
+
+void swarm_ver_start_own(swarm_ver_start_t *known, const uint8_t own[6])
+{
+    known->count += 1;
+    memcpy(known->by, own, sizeof(known->by));
+}
