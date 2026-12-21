@@ -684,6 +684,14 @@ and HMAC rules.
   Up to 2.9.0 every snapshot was the sender's whole state, and a member
   that had missed "on" switched the swarm off again when a scene was started
   on it.
+  A member that missed every copy of a change catches up without one: a
+  lamp that has neither sent nor heard a kind 4 for 10–15 s (random within
+  that) sends one with bit 7. Every member hears it and puts off its own, so
+  a swarm sends about one such packet every 10–15 s; members that agree
+  change nothing, one that knows less takes from it, one that knows more
+  answers. A lamp that has just started knows of no changes, so it takes the
+  swarm's look then. Up to 2.9.0 a member that was behind stayed so until
+  the next change.
   Kind 4 also settles which of two scene starts counts. Every member knows
   the start its scene comes from, as a count of the scene starts the lamp
   that made it knew of, plus one, and that lamp's MAC address (from 0 when it

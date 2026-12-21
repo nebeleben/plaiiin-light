@@ -5,7 +5,8 @@ not heard a change used to put the old value back on every lamp with its next
 announcement, whatever that was about: a lamp that had missed "on" switched
 the whole swarm off again when a scene was started on it. Now only what was
 changed on a lamp spreads from it, and the swarm tells a lamp that is behind
-what it missed.
+what it missed: with its members' next change, or when the swarm checks,
+10-15 s after the last state packet.
 
 A lamp is made to miss a change with POST /api/swarm/ping {"deaf": ms}: it
 hears nothing from the swarm for that long.
@@ -26,6 +27,9 @@ DEAF_MS = 2500
 # A change is announced within 0.15 s and sent again for 1.1 s after that.
 OVER = DEAF_MS / 1000 + 0.3
 SETTLED = 2.5
+# With nothing else sent, the swarm checks every 10-15 s after the last
+# state packet (the change's last copy, 1.1 s after it).
+CHECKED = 1.1 + 15 + 2
 
 
 def _deaf(lamp, ms=DEAF_MS):
@@ -89,6 +93,62 @@ def test_a_lamp_that_missed_a_change_gets_it_with_the_members_next_change(level,
     assert _look(late)["brightness"] == 120, "the lamp heard the change"
     _set(other, color=[10, 20, 250])
     looks = _alike((other, late), brightness=60, color=[10, 20, 250])
+    assert looks[0] == looks[1] == {"on": True, "brightness": 60, "color": [10, 20, 250]}, looks
+
+
+@pytest.mark.parametrize("behind", [0, 1])
+def test_a_lamp_that_missed_a_change_gets_it_with_nothing_else_changed(level, behind):
+    late, other = level[behind], level[1 - behind]
+    _deaf(late)
+    _set(other, brightness=60, color=[10, 20, 250])
+    time.sleep(OVER)
+    assert _look(late)["brightness"] == 120, "the lamp heard the change"
+    end = time.time() + CHECKED
+    while _look(late) != {"on": True, "brightness": 60, "color": [10, 20, 250]} and time.time() < end:
+        time.sleep(0.5)
+    looks = [_look(other), _look(late)]
+    assert looks[0] == looks[1] == {"on": True, "brightness": 60, "color": [10, 20, 250]}, looks
+
+
+@pytest.mark.parametrize("behind", [0, 1])
+def test_a_lamp_that_missed_a_scene_start_gets_it_with_nothing_else_changed(level, behind):
+    late, other = level[behind], level[1 - behind]
+    name = "zz-test-missed"
+    try:
+        for l in level:
+            r = l.put(f"/api/scenes/{name}", json={"mode": "api", "color": [0, 250, 0], "brightness": 90})
+            assert r.status_code == 200, r.text
+        _deaf(late)
+        assert other.post(f"/api/scenes/{name}/activate").status_code == 200
+        time.sleep(OVER)
+        assert _state(late)["scene"] != name, "the lamp heard the scene start"
+        end = time.time() + CHECKED
+        while _state(late)["scene"] != name and time.time() < end:
+            time.sleep(0.5)
+        time.sleep(0.5)
+        assert [_state(l)["scene"] for l in level] == [name, name]
+        looks = [_look(other), _look(late)]
+        assert looks[0] == looks[1] == {"on": True, "brightness": 90, "color": [0, 250, 0]}, looks
+    finally:
+        for l in level:
+            l.delete(f"/api/scenes/{name}")
+        time.sleep(1.5)
+
+
+def test_a_lamp_that_restarted_takes_the_swarms_look(level):
+    """It knows of no changes after a start, so the swarm's check brings it
+    the look it missed while it was down."""
+    from test_timed_scenes import _reboot
+    late, other = level[1], level[0]
+    _deaf(late)
+    _set(other, brightness=60, color=[10, 20, 250])
+    time.sleep(OVER)
+    assert _look(late)["brightness"] == 120, "the lamp heard the change"
+    _reboot(late)
+    end = time.time() + CHECKED
+    while _look(late) != {"on": True, "brightness": 60, "color": [10, 20, 250]} and time.time() < end:
+        time.sleep(0.5)
+    looks = [_look(other), _look(late)]
     assert looks[0] == looks[1] == {"on": True, "brightness": 60, "color": [10, 20, 250]}, looks
 
 

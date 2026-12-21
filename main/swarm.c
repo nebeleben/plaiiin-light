@@ -331,6 +331,19 @@ static int64_t s_own_look_at_ms;
 #define SW_TELL_SPREAD_MS  300
 #define SW_TELL_PAUSE_MS   1000
 static int64_t s_tell_at_ms;    // 0: nothing to tell
+// A member that missed every copy of a change would stay behind until the
+// next one. So a swarm checks: each lamp tells what it knows when it has
+// neither sent nor heard a state packet for 10-15 s. One tell is heard by all
+// and puts off theirs; a member that knows less takes from it, one that knows
+// more answers. Members that agree change nothing.
+#define SW_CHECK_MS        10000
+#define SW_CHECK_SPREAD_MS 5000
+static int64_t s_check_at_ms;   // 0: not set yet (worker only)
+
+static void check_later(int64_t now)
+{
+    s_check_at_ms = now + SW_CHECK_MS + (int64_t)(esp_random() % SW_CHECK_SPREAD_MS);
+}
 static int64_t s_told_at_ms;
 // For tests: nothing is heard until then (POST /api/swarm/deaf).
 static volatile int64_t s_deaf_until_ms;
@@ -1422,6 +1435,7 @@ static bool swarm_handle_state(const uint8_t origin[6], uint32_t seq, uint8_t ho
     if (pkt.mode > 2) return false;
     memcpy(pkt.origin, origin, SW_MAC_LEN);
     snprintf(pkt.name, sizeof(pkt.name), "%s", name);
+    check_later(at_ms);   // a member's state packet: the swarm checks with it
     swarm_known_t known = { .telling = (body[6] & SW_STATE_TELLING) != 0 };
     if (!known.telling) known.changed = body[6] & ((1u << ORDERS) - 1);
     for (int part = 0; part < PARTS; part++) {
@@ -1713,6 +1727,7 @@ static size_t swarm_pack_state(uint8_t *out, uint32_t seq, const swarm_snapshot_
 static void swarm_broadcast_state(bool telling)
 {
     if (!s_member || !s_enabled) return;
+    check_later(esp_timer_get_time() / 1000);
 
     // Before the state is read: a change made from here on is announced again.
     uint32_t ver[PARTS];
@@ -1812,6 +1827,7 @@ static void worker_end(void)
     s_yield.parts = 0;
     s_own_look_parts = 0;
     s_tell_at_ms = 0;
+    s_check_at_ms = 0;
     vQueueDelete(s_rx_queue);
     s_rx_queue = NULL;
     s_worker_task_handle = NULL;
@@ -1948,6 +1964,17 @@ static void swarm_worker_task(void *arg)
             s_params_pending = false;
             taskEXIT_CRITICAL(&s_ext_lock);
             swarm_broadcast_params(name);
+        }
+
+        // The swarm's check (see SW_CHECK_MS); dropped below like any tell if
+        // something is on its way.
+        {
+            int64_t now = now_ms();
+            if (!s_check_at_ms) check_later(now);
+            else if (now >= s_check_at_ms) {
+                check_later(now);
+                if (!s_tell_at_ms) s_tell_at_ms = now;
+            }
         }
 
         // A member that was behind is told, unless an announcement is on its
