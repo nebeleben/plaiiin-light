@@ -21,6 +21,7 @@
 #include "cJSON.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/semphr.h"
 #include "esp_system.h"
 #include <string.h>
 #include <stdlib.h>
@@ -221,10 +222,28 @@ static void repaint_base_color(void)
     paint_solid(r, g, b);
 }
 
+// Setting the colour or the brightness takes a while (paint, NVS), and the
+// swarm task does it too: whether a member's value may be set, and setting it,
+// are one step under this lock. A change made here in between was overwritten.
+// Nothing else is locked under it but the LED driver.
+static StaticSemaphore_t s_look_lock_mem;
+static SemaphoreHandle_t s_look_lock;
+
+static void look_lock(void)   { if (s_look_lock) xSemaphoreTake(s_look_lock, portMAX_DELAY); }
+static void look_unlock(void) { if (s_look_lock) xSemaphoreGive(s_look_lock); }
+
+void light_api_init(void) { s_look_lock = xSemaphoreCreateMutexStatic(&s_look_lock_mem); }
+
 void light_api_apply_color_solid(uint8_t r, uint8_t g, uint8_t b)
 {
     scene_run_user_change(SCENE_RUN_LOOK);
     swarm_change_begin(SWARM_COLOR);
+    look_lock();
+    if (swarm_keeps(SWARM_COLOR)) {   // changed here since what is being applied
+        look_unlock();
+        swarm_change_end(SWARM_COLOR);
+        return;
+    }
     char mode[16] = {0};
     get_persistent_mode(mode, sizeof(mode));
     bool content_mode = (strcmp(mode, "js") == 0) || (strcmp(mode, "frame") == 0);
@@ -235,6 +254,7 @@ void light_api_apply_color_solid(uint8_t r, uint8_t g, uint8_t b)
     int32_t packed = ((int32_t)r << 16) | ((int32_t)g << 8) | (int32_t)b;
     schedule_basecolor_persist(packed);
     swarm_notify_state(SWARM_COLOR);   // PlanV3 V2.5 — mirror to swarm (no-op if not an active member)
+    look_unlock();
     swarm_change_end(SWARM_COLOR);
 }
 
@@ -247,10 +267,15 @@ void light_api_apply_brightness(uint8_t value)
     // AI key with a brightness cap (only on the httpd task that authorised it).
     value = pairing_clamp_brightness(value);
     swarm_change_begin(SWARM_BRIGHTNESS);
-    led_control_set_brightness(value);
-    mqtt_client_publish_state();
-    swarm_notify_state(SWARM_BRIGHTNESS);   // PlanV3 V2.5 — mirror to swarm (no-op if not an active member)
+    look_lock();
+    bool set = !swarm_keeps(SWARM_BRIGHTNESS);   // changed here since what is being applied
+    if (set) {
+        led_control_set_brightness(value);
+        swarm_notify_state(SWARM_BRIGHTNESS);   // PlanV3 V2.5 — mirror to swarm (no-op if not an active member)
+    }
+    look_unlock();
     swarm_change_end(SWARM_BRIGHTNESS);
+    if (set) mqtt_client_publish_state();
 }
 
 static int apply_mode(const char *mode);
@@ -500,6 +525,8 @@ static esp_err_t color_handler(httpd_req_t *req)
     get_persistent_mode(mode, sizeof(mode));
     bool js_mode = (strcmp(mode, "js") == 0);
     bool content_mode = js_mode || (strcmp(mode, "frame") == 0);
+    swarm_change_begin(SWARM_COLOR);
+    look_lock();
     if (!content_mode) {
         led_control_set_all(colors, idx);
     }
@@ -513,7 +540,6 @@ static esp_err_t color_handler(httpd_req_t *req)
     // user has stopped moving for ~1 s.
     if (idx > 0) {
         uint8_t r = colors[0].r, g = colors[0].g, b = colors[0].b;
-        swarm_change_begin(SWARM_COLOR);
         js_player_set_base_color(r, g, b);
         int32_t packed = ((int32_t)r << 16) | ((int32_t)g << 8) | (int32_t)b;
         schedule_basecolor_persist(packed);
@@ -525,8 +551,9 @@ static esp_err_t color_handler(httpd_req_t *req)
         // the js/frame content_mode case, since baseColor changed in every
         // idx>0 case regardless of whether led_control_set_all() ran.
         swarm_notify_state(SWARM_COLOR);
-        swarm_change_end(SWARM_COLOR);
     }
+    look_unlock();
+    swarm_change_end(SWARM_COLOR);
 
     free(colors);
     free(buf);

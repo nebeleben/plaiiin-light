@@ -78,6 +78,11 @@ int swarm_get_channel(void);
 void swarm_change_begin(unsigned parts);
 void swarm_change_end(unsigned parts);
 
+/** True on the worker task while it applies a member's scene or state, for a
+ *  part (SWARM_...) that was changed here later than that, or is being changed
+ *  right now: it is left alone. False on any other task. */
+bool swarm_keeps(unsigned part);
+
 /** Cheap, callable from any task (HTTP handler, BLE, MQTT, buttons): `parts`
  *  (SWARM_...) were changed here, the worker task broadcasts a fresh snapshot
  *  ~100 ms from now (coalescing rapid successive calls into one broadcast).

@@ -728,6 +728,14 @@ and HMAC rules.
   crossing, a lost kind 1 left the look without its name, and a look was
   taken apart from its scene. Timed starts were still decided that way in
   the first firmware with kind 4.
+  A part changed on a member after its own start is later than both of two
+  starts made at the same moment. If the other start counts, the member
+  follows that scene but leaves such a part alone, and announces it as a
+  change on top of the scene (one more in its count); members in that scene
+  take it, however soon after the scene it arrives. An effect chosen that way
+  ends the scene, as always. Not over a timed scene, whose run a change would
+  end on every member: that scene replaces the change. Before this rule a
+  plain scene could replace it too.
 - **Timed scene started (kind 3, lamps with `timedScenes`):** a lamp that
   starts a [timed scene](#scenes-apiscenes) sends kind 1 with its name (a
   member on older firmware activates its own copy's start look from that,

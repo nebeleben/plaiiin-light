@@ -277,7 +277,11 @@ static int apply_scene(const cJSON *doc, uint8_t cap, bool want_on, const char *
     const cJSON *color  = cJSON_GetObjectItem(doc, "color");
     // 1. Content. A script implies js mode and an image implies frame mode;
     //    an explicit mode only matters when neither is given (e.g. api + color).
-    if (cJSON_IsString(script) && script->valuestring[0]) {
+    //    Each part is left alone if it was changed on this lamp after the
+    //    member's scene that is being applied (swarm_keeps()).
+    if (swarm_keeps(SWARM_CONTENT)) {
+        // the effect chosen here since stays
+    } else if (cJSON_IsString(script) && script->valuestring[0]) {
         esp_err_t err = js_api_play(script->valuestring, 0 /* default fps */);
         if (err == ESP_ERR_NOT_FOUND) { *why = "no such script"; return 404; }
         if (err != ESP_OK)            { *why = "play failed";    return 500; }
@@ -299,7 +303,7 @@ static int apply_scene(const cJSON *doc, uint8_t cap, bool want_on, const char *
     }
 
     // 3. Brightness before power so the fade-in lands at the target level.
-    if (cJSON_IsNumber(bright)) {
+    if (cJSON_IsNumber(bright) && !swarm_keeps(SWARM_BRIGHTNESS)) {
         double v = bright->valuedouble;
         if (v < 0) v = 0; else if (v > cap) v = cap;
         light_api_apply_brightness((uint8_t)v);
@@ -309,12 +313,14 @@ static int apply_scene(const cJSON *doc, uint8_t cap, bool want_on, const char *
     //    the apps and capture leave it out). Content is ready; power-on's
     //    resume is idempotent.
     //    The activation's "on": true goes here too, not mirrored to the swarm.
-    if (cJSON_IsBool(on)) light_api_apply_power(cJSON_IsTrue(on));
+    if (swarm_keeps(SWARM_POWER)) {
+        // switched here since
+    } else if (cJSON_IsBool(on)) light_api_apply_power(cJSON_IsTrue(on));
     else if (want_on) light_api_apply_power_unmirrored(true);
 
     // 5. Colour last: a solid paint needs power on; in js/frame it sets the
     //    base colour the content tints from.
-    if (cJSON_IsArray(color) && cJSON_GetArraySize(color) == 3) {
+    if (cJSON_IsArray(color) && cJSON_GetArraySize(color) == 3 && !swarm_keeps(SWARM_COLOR)) {
         int c[3] = {0, 0, 0};
         for (int i = 0; i < 3; i++) {
             cJSON *n = cJSON_GetArrayItem(color, i);
@@ -519,7 +525,8 @@ static int activate_plain(const char *name, const cJSON *doc, uint8_t cap, bool 
     swarm_change_begin(SWARM_SCENE);
     scene_run_stop();   // a plain scene takes over
     int st = apply_scene(doc, cap, on, why);
-    if (st == 0) announce(name);
+    if (st == 0 && swarm_keeps(SWARM_CONTENT)) cur_set(NULL);   // another effect was chosen here since
+    else if (st == 0) announce(name);
     else if (ended) cur_set(NULL);   // the run is over: no scene is current
     swarm_change_end(SWARM_SCENE);
     return st;

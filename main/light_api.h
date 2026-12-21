@@ -25,6 +25,9 @@ void light_api_apply_power_unmirrored(bool on);
 void light_api_apply_color_solid(uint8_t r, uint8_t g, uint8_t b);
 /// Set global LED brightness (0-255) and publish the new state to MQTT.
 void light_api_apply_brightness(uint8_t value);
+
+// Once at boot, before anything sets a colour or the brightness.
+void light_api_init(void);
 /// 0 = ok, -1 = unknown mode string. Accepts "api" / "js" / "frame" / "stream".
 int  light_api_apply_mode(const char *mode);
 /// Current effective mode string ("api" | "js" | "frame" | "stream") for

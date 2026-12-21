@@ -11,6 +11,7 @@
 #include "plbc.h"
 #include <stdlib.h>
 #include "js_api.h"
+#include "light_api.h"
 #include "scene_api.h"
 #include "scene_run.h"
 #include "mdns_service.h"
@@ -377,6 +378,9 @@ void app_main(void)
     //     that browns out every boot latches a dark "safe boot" after a few
     //     tries instead of looping. Gates the panel restore + AP autoplay below.
     boot_guard_begin();
+
+    // Before anything that can set a colour: MQTT comes with Wi-Fi, then BLE.
+    light_api_init();
 
     // 5. Init WiFi (STA or AP based on saved config). AP-mode LED setup is
     //    deferred to step 6a — it needs js_player_init to have run so we can

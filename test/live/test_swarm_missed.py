@@ -234,3 +234,52 @@ def test_a_change_right_after_scenes_started_at_the_same_moment_is_kept(level):
                 l.delete(f"/api/scenes/{name}")
     # a message can be missed by the radio, whatever the lamps do about it
     assert len(lost) <= 1, (f"{len(lost)} of {rounds}", lost)
+
+
+@pytest.mark.parametrize("part", ["brightness", "color", "current"])
+def test_a_change_on_the_lamp_whose_scene_did_not_count_is_kept(level, part):
+    """Two scenes started at the same moment, and then a change on one of the
+    lamps. On the lamp whose scene gave way the change was dropped nearly every
+    second time: the other scene, followed a moment later, was put over it."""
+    names = ["zz-test-missed0", "zz-test-missed1"]
+    effects = [{e["name"] for e in l.get("/api/js").json()["effects"] if e["source"] == "script"} for l in level]
+    shown_first, effect = sorted(n for n in effects[0] & effects[1] if n != "noop" and not n.startswith("zz-test"))[:2]
+    lost = []
+    rounds = 14
+    try:
+        for i, name in enumerate(names):
+            for l in level:
+                doc = {"mode": "api", "color": [40 + 100 * i, 250, 0], "brightness": 90 + 40 * i}
+                if part == "current":
+                    doc = {"script": shown_first, "brightness": 90 + 40 * i}
+                assert l.put(f"/api/scenes/{name}", json=doc).status_code == 200
+        for n in range(rounds):
+            _set(level[0], brightness=30)
+            time.sleep(1.2)
+            threads = [threading.Thread(target=lambda i=i: level[i].post(f"/api/scenes/{names[i]}/activate"))
+                       for i in range(2)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+            delay = (0, 0.05, 0.1, 0.15, 0.2, 0.25, 0.3)[n // 2]
+            time.sleep(delay)
+            changed = level[n % 2]
+            want = {"brightness": 200 + n, "color": [10, n, 240], "current": effect}[part]
+            if part == "current":
+                assert changed.post("/api/play", json={"file": effect}).status_code == 200
+            else:
+                _set(changed, **{part: want})
+            time.sleep(1.8)
+            states = [_state(l) for l in level]
+            shown = [s[part] for s in states]
+            # An effect chosen since ends the scene; the rest goes with it.
+            in_scene = [s["scene"] for s in states]
+            if shown != [want] * 2 or in_scene[0] != in_scene[1] or bool(in_scene[0]) == (part == "current"):
+                lost.append((delay, n % 2, shown, in_scene))
+    finally:
+        for l in level:
+            for name in names:
+                l.delete(f"/api/scenes/{name}")
+    # a message can be missed by the radio, whatever the lamps do about it
+    assert len(lost) <= 1, (f"{len(lost)} of {rounds}", lost)
