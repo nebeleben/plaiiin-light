@@ -5,6 +5,7 @@
 #include "light_api.h"
 #include "pairing.h"
 #include "esp_log.h"
+#include "esp_idf_version.h"
 #include "freertos/FreeRTOS.h"
 #include <string.h>
 #include <stdlib.h>
@@ -209,12 +210,29 @@ static ws_result_t handle_ws_binary(uint8_t *data, size_t len, uint32_t stream_g
     return res;
 }
 
+// Who may open /ws: the token comes in the ?token= query.
+//
+// ESP-IDF 5.3.2 (esp32, C3, C6, S3) calls the handler for the upgrade request,
+// after it has sent the 101 reply: a refusal there closes the socket. From 5.5
+// (the C5) it never calls the handler for the upgrade, and the stream of a
+// paired lamp was open to anyone. There the check runs before the 101
+// instead, and a refused client gets its 401 or 403 (sdkconfig.esp32c5.defaults
+// switches the pre-handshake callback on; 5.3.2 has no such option).
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 4, 0) && !defined(CONFIG_HTTPD_WS_PRE_HANDSHAKE_CB_SUPPORT)
+#error "/ws would be open to anyone: this ESP-IDF needs CONFIG_HTTPD_WS_PRE_HANDSHAKE_CB_SUPPORT=y (see ws_server.c)"
+#endif
+
+#ifdef CONFIG_HTTPD_WS_PRE_HANDSHAKE_CB_SUPPORT
+static esp_err_t ws_pre_handshake(httpd_req_t *req)
+{
+    return pairing_ws_check(req, PL_ROLE_USER);
+}
+#endif
+
 static esp_err_t ws_handler(httpd_req_t *req)
 {
     if (req->method == HTTP_GET) {
-        // WebSocket handshake — token comes via ?token= query. Under IDF 5.3.2
-        // the 101 upgrade reply is already sent before this handler runs, so a
-        // refusal closes the socket instead of returning 403.
+        // The upgrade request (ESP-IDF 5.3.2 only, see above).
         if (pairing_ws_check(req, PL_ROLE_USER) != ESP_OK) return ESP_FAIL;
         ESP_LOGI(TAG, "WebSocket client connected");
         return ESP_OK;
@@ -282,7 +300,10 @@ esp_err_t ws_server_register(httpd_handle_t server)
         .uri = "/ws",
         .method = HTTP_GET,
         .handler = ws_handler,
-        .is_websocket = true
+        .is_websocket = true,
+#ifdef CONFIG_HTTPD_WS_PRE_HANDSHAKE_CB_SUPPORT
+        .ws_pre_handshake_cb = ws_pre_handshake,
+#endif
     };
     http_timed_register(server, &ws_uri);
     return ESP_OK;

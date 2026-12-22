@@ -47,3 +47,9 @@ CONFIG_MBEDTLS_SSL_RENEGOTIATION=n
 CONFIG_MBEDTLS_CLIENT_SSL_SESSION_TICKETS=n
 CONFIG_MBEDTLS_SSL_ALPN=n
 CONFIG_ESP_WIFI_SOFTAP_SAE_SUPPORT=n
+
+# Who may open /ws is checked before the upgrade: from IDF 5.5 the web server
+# no longer calls the /ws handler for it, and the stream of a paired lamp was
+# open to anyone (ws_server.c; a build on 5.4 or later without this fails).
+# Not an option in the fleet's 5.3.2.
+CONFIG_HTTPD_WS_PRE_HANDSHAKE_CB_SUPPORT=y

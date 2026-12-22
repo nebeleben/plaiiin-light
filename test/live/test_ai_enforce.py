@@ -161,9 +161,10 @@ def _ws_url(lamp, tok):
 def ws_usable(url):
     """True if the upgrade completes AND the socket answers a ping.
 
-    ESP-IDF's httpd sends the 101 before the /ws handler runs, so a refused
-    key shows up as a completed handshake followed by the server writing the
-    403 and closing the socket — not as an HTTP 403 status."""
+    On ESP-IDF 5.3.2 the httpd sends the 101 before the /ws handler runs, so a
+    refused key shows up as a completed handshake followed by the server
+    writing the 403 and closing the socket — not as an HTTP 403 status. On 5.5
+    the check runs before the 101, and a refused key gets the 401 or 403."""
     try:
         ws = websocket.create_connection(url, timeout=5)
     except (websocket.WebSocketException, OSError):
@@ -183,6 +184,16 @@ def test_ws_needs_stream_perm(lamp):
         assert not ws_usable(_ws_url(lamp, tok))
     with ai_key(lamp, ["stream"]) as (tok, _):
         assert ws_usable(_ws_url(lamp, tok))
+
+
+def test_ws_needs_a_token_of_the_lamp(lamp):
+    """On ESP-IDF 5.5 (the C5) the server answered the upgrade without
+    calling the /ws handler, where the token is checked: anyone could open the
+    stream of a paired lamp, without a token or with a made-up one."""
+    base = lamp.base.replace("http://", "ws://")
+    assert not ws_usable(base + "/ws")
+    assert not ws_usable(base + "/ws?token=not-a-token-of-this-lamp")
+    assert ws_usable(_ws_url(lamp, lamp.admin_token))
 
 
 def test_rename_needs_rename_perm(lamp):
