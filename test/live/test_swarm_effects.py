@@ -560,11 +560,15 @@ def test_a_change_is_not_undone_by_another_lamps_change(swarm, stored):
             one.post("/api/brightness", json={"brightness": 50})
             one.post("/api/power", json={"on": path != "/api/power"})
             time.sleep(2.2)
+            rx0 = [_rx(l) for l in (one, two)]
             _at_once((one, "/api/brightness", {"brightness": 120}, max(0, delay)), (two, path, body, max(0, -delay)))
             time.sleep(2)
             shown = [(s["brightness"], s[key]) for s in (_state(l) for l in swarm)]
             if shown != [(120, want)] * 2:
-                lost.append((path, delay, shown))
+                # Frames each lamp received since the changes: whether the
+                # radio lost the other lamp's packets or the lamp dropped them.
+                heard = {l.base: _rx(l) - r for l, r in zip((one, two), rx0)}
+                lost.append((path, delay, shown, "brightness on", one.base, "frames received", heard))
     finally:
         swarm[0].post("/api/power", json={"on": True})
         swarm[0].post("/api/color", json={"color": before["color"]})
