@@ -115,6 +115,7 @@ idf_component_register(
         "captive_portal.c"
         "captive_dns.c"
         "http_server.c"
+        "http_slowest.c"
         "ws_server.c"
         "led_control.c"
         "light_api.c"

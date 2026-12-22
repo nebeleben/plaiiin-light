@@ -1,4 +1,6 @@
 #include "http_server.h"
+#include "http_timed.h"
+#include "http_slowest.h"
 #include "captive_portal.h"
 #include "device_id.h"
 #include "light_api.h"
@@ -150,7 +152,61 @@ static esp_err_t storage_info_handler(httpd_req_t *req)
     return ESP_OK;
 }
 
-// GET /api/health -> {"freeHeap":N,"minHeap":N,"largestBlock":N,"uptime":N,"resetReason":"...","fps":N,"safeBoot":bool}
+// ---- timed handlers --------------------------------------------------------
+//
+// Every handler is registered through http_timed_register(): the server calls
+// timed_handler(), which calls the real one and notes how long it took. Its
+// entry here stands in for the handler's user_ctx, which the real handler
+// gets back. All handlers run on the server's one task, and so do these notes
+// and /api/health that reads them: no lock.
+
+#define TIMED_MAX 128   // max_uri_handlers is 110
+
+typedef struct {
+    esp_err_t (*handler)(httpd_req_t *r);
+    void *user_ctx;
+} timed_entry_t;
+
+static timed_entry_t s_timed[TIMED_MAX];
+static int s_timed_count;
+static http_slowest_t s_slowest;
+
+static esp_err_t timed_handler(httpd_req_t *req)
+{
+    const timed_entry_t *e = req->user_ctx;
+    req->user_ctx = e->user_ctx;
+    int64_t t0 = esp_timer_get_time();
+    esp_err_t err = e->handler(req);
+    int64_t now = esp_timer_get_time();
+    http_slowest_note(&s_slowest, http_method_str(req->method), req->uri, (uint32_t)((now - t0) / 1000),
+                      now / 1000000);
+    return err;
+}
+
+esp_err_t http_timed_register(httpd_handle_t server, const httpd_uri_t *uri)
+{
+    if (s_timed_count >= TIMED_MAX) {   // not timed, but there
+        ESP_LOGW(TAG, "%s %s: not timed, too many handlers", http_method_str(uri->method), uri->uri);
+        return httpd_register_uri_handler(server, uri);
+    }
+    timed_entry_t *e = &s_timed[s_timed_count];
+    e->handler = uri->handler;
+    e->user_ctx = uri->user_ctx;
+    httpd_uri_t timed = *uri;
+    timed.handler = timed_handler;
+    timed.user_ctx = e;
+    esp_err_t err = httpd_register_uri_handler(server, &timed);
+    if (err == ESP_OK) s_timed_count++;
+    return err;
+}
+
+// GET /api/health -> {"freeHeap":N,"minHeap":N,"largestBlock":N,"uptime":N,"resetReason":"...","fps":N,"safeBoot":bool,
+//                     "slowest":{"ms":N,"request":"METHOD /path","at":N},"slowRequests":N}
+//
+// "slowest": the request whose handler took longest since boot, and when it
+// ended (seconds since boot); "slowRequests": how many took 5 s or more. A
+// lamp that pings but does not answer for a while is busy with one request:
+// this names it once it answers again.
 //
 // Hardware-test-suite metrics endpoint (read-only). "fps" reuses the same
 // rolling-render-fps accessor as /api/state (js_api_get_fps()) rather than
@@ -179,11 +235,13 @@ static esp_err_t health_get_handler(httpd_req_t *req)
         default:                reset_reason = "unknown";  break;
     }
 
-    char json[224];
+    char json[384];
     snprintf(json, sizeof(json),
-        "{\"freeHeap\":%u,\"minHeap\":%u,\"largestBlock\":%u,\"uptime\":%lld,\"resetReason\":\"%s\",\"fps\":%d,\"safeBoot\":%s}",
+        "{\"freeHeap\":%u,\"minHeap\":%u,\"largestBlock\":%u,\"uptime\":%lld,\"resetReason\":\"%s\",\"fps\":%d,\"safeBoot\":%s,"
+        "\"slowest\":{\"ms\":%lu,\"request\":\"%s\",\"at\":%lld},\"slowRequests\":%lu}",
         (unsigned)free_heap, (unsigned)min_heap, (unsigned)largest, (long long)uptime_s, reset_reason, fps,
-        boot_guard_is_safe() ? "true" : "false");
+        boot_guard_is_safe() ? "true" : "false", (unsigned long)s_slowest.ms, s_slowest.request,
+        (long long)s_slowest.at_s, (unsigned long)s_slowest.slow);
     httpd_resp_set_type(req, "application/json");
     httpd_resp_sendstr(req, json);
     return ESP_OK;
@@ -655,7 +713,7 @@ httpd_handle_t http_server_start(void)
     // 12-route register_or_warn() loop, ai_key_api, reset_key_api, and
     // keys_api ALL register onto this same server — there is only one
     // httpd_start() call in this codebase, no separate AP-mode instance).
-    // Bumped to 96 for headroom. httpd_register_uri_handler() fails
+    // Bumped to 96 for headroom. http_timed_register() fails
     // *silently* (ESP_ERR_HTTPD_HANDLERS_FULL, unchecked at most call
     // sites) once this cap is hit, so any future module adding routes
     // must re-total the whole registration call graph, not just its own
@@ -684,94 +742,94 @@ httpd_handle_t http_server_start(void)
         .method = HTTP_GET,
         .handler = style_css_handler
     };
-    httpd_register_uri_handler(server, &style);
+    http_timed_register(server, &style);
 
     httpd_uri_t shade_runtime = {
         .uri = "/shade-runtime.js",
         .method = HTTP_GET,
         .handler = shade_runtime_handler
     };
-    httpd_register_uri_handler(server, &shade_runtime);
+    http_timed_register(server, &shade_runtime);
 
     httpd_uri_t api_info = {
         .uri = "/api",
         .method = HTTP_GET,
         .handler = api_info_handler
     };
-    httpd_register_uri_handler(server, &api_info);
+    http_timed_register(server, &api_info);
 
     httpd_uri_t storage_info = {
         .uri = "/api/storage",
         .method = HTTP_GET,
         .handler = storage_info_handler
     };
-    httpd_register_uri_handler(server, &storage_info);
+    http_timed_register(server, &storage_info);
 
     httpd_uri_t health_info = {
         .uri = "/api/health",
         .method = HTTP_GET,
         .handler = health_get_handler
     };
-    httpd_register_uri_handler(server, &health_info);
+    http_timed_register(server, &health_info);
 
     httpd_uri_t openapi = {
         .uri = "/api/openapi.json", .method = HTTP_GET,
         .handler = openapi_get_handler, .user_ctx = NULL,
     };
-    httpd_register_uri_handler(server, &openapi);
+    http_timed_register(server, &openapi);
 
     httpd_uri_t root_redirect = {
         .uri = "/",
         .method = HTTP_GET,
         .handler = root_redirect_handler
     };
-    httpd_register_uri_handler(server, &root_redirect);
+    http_timed_register(server, &root_redirect);
 
     httpd_uri_t control_page = {
         .uri = "/control",
         .method = HTTP_GET,
         .handler = control_page_handler
     };
-    httpd_register_uri_handler(server, &control_page);
+    http_timed_register(server, &control_page);
 
     httpd_uri_t test_page = {
         .uri = "/stream",
         .method = HTTP_GET,
         .handler = test_page_handler
     };
-    httpd_register_uri_handler(server, &test_page);
+    http_timed_register(server, &test_page);
 
     httpd_uri_t compose_page = {
         .uri = "/compose",
         .method = HTTP_GET,
         .handler = compose_page_handler
     };
-    httpd_register_uri_handler(server, &compose_page);
+    http_timed_register(server, &compose_page);
 
     httpd_uri_t draw_page = {
         .uri = "/draw",
         .method = HTTP_GET,
         .handler = draw_page_handler
     };
-    httpd_register_uri_handler(server, &draw_page);
+    http_timed_register(server, &draw_page);
 
     httpd_uri_t mqtt_page = { .uri = "/mqtt", .method = HTTP_GET, .handler = mqtt_page_handler };
-    httpd_register_uri_handler(server, &mqtt_page);
+    http_timed_register(server, &mqtt_page);
     httpd_uri_t ntp_page = { .uri = "/ntp", .method = HTTP_GET, .handler = ntp_page_handler };
-    httpd_register_uri_handler(server, &ntp_page);
+    http_timed_register(server, &ntp_page);
     httpd_uri_t js_page = { .uri = "/js", .method = HTTP_GET, .handler = js_page_handler };
-    httpd_register_uri_handler(server, &js_page);
+    http_timed_register(server, &js_page);
     // GET /api/mqtt is registered by ai_key_api_register() (single source of
     // truth, superset payload); only the captive-portal page + save POST here.
     httpd_uri_t mqtt_save = { .uri = "/mqtt", .method = HTTP_POST, .handler = mqtt_save_handler };
-    httpd_register_uri_handler(server, &mqtt_save);
+    http_timed_register(server, &mqtt_save);
 
     httpd_uri_t form_prompt_get = { .uri = "/api/form-prompt", .method = HTTP_GET, .handler = form_prompt_get_handler };
-    httpd_register_uri_handler(server, &form_prompt_get);
+    http_timed_register(server, &form_prompt_get);
     httpd_uri_t form_prompt_put = { .uri = "/api/form-prompt", .method = HTTP_PUT, .handler = form_prompt_put_handler };
-    httpd_register_uri_handler(server, &form_prompt_put);
+    http_timed_register(server, &form_prompt_put);
     httpd_uri_t form_prompt_del = { .uri = "/api/form-prompt", .method = HTTP_DELETE, .handler = form_prompt_delete_handler };
-    httpd_register_uri_handler(server, &form_prompt_del);
+    http_timed_register(server, &form_prompt_del);
 
     captive_portal_register(server);
     // Err-handler registration, not a URI handler -> costs zero

@@ -1,4 +1,5 @@
 #include "captive_portal.h"
+#include "http_timed.h"
 #include "config_store.h"
 #include "wifi.h"
 #include "pairing.h"
@@ -198,19 +199,19 @@ static esp_err_t captive_404_handler(httpd_req_t *req, httpd_err_code_t err)
 esp_err_t captive_portal_register(httpd_handle_t server)
 {
     httpd_uri_t config_get = { .uri = "/config", .method = HTTP_GET, .handler = config_page_get_handler };
-    httpd_register_uri_handler(server, &config_get);
+    http_timed_register(server, &config_get);
     httpd_uri_t config_post = { .uri = "/config", .method = HTTP_POST, .handler = config_save_handler };
-    httpd_register_uri_handler(server, &config_post);
+    http_timed_register(server, &config_post);
 
     httpd_uri_t network_get = { .uri = "/network", .method = HTTP_GET, .handler = network_page_get_handler };
-    httpd_register_uri_handler(server, &network_get);
+    http_timed_register(server, &network_get);
     httpd_uri_t network_post = { .uri = "/network", .method = HTTP_POST, .handler = network_save_handler };
-    httpd_register_uri_handler(server, &network_post);
+    http_timed_register(server, &network_post);
 
     httpd_uri_t r1 = { .uri = "/generate_204", .method = HTTP_GET, .handler = captive_redirect_handler };
-    httpd_register_uri_handler(server, &r1);
+    http_timed_register(server, &r1);
     httpd_uri_t r2 = { .uri = "/hotspot-detect.html", .method = HTTP_GET, .handler = captive_redirect_handler };
-    httpd_register_uri_handler(server, &r2);
+    http_timed_register(server, &r2);
 
     return ESP_OK;
 }

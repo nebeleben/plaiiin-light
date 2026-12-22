@@ -1,4 +1,5 @@
 #include "ota_update.h"
+#include "http_timed.h"
 #include "pairing.h"
 #include "http_server.h"
 #include "esp_ota_ops.h"
@@ -370,21 +371,21 @@ esp_err_t ota_update_register(httpd_handle_t server)
         .method = HTTP_GET,
         .handler = ota_page_handler
     };
-    httpd_register_uri_handler(server, &ota_page);
+    http_timed_register(server, &ota_page);
 
     httpd_uri_t ota_info = {
         .uri = "/api/ota/info",
         .method = HTTP_GET,
         .handler = ota_info_handler
     };
-    httpd_register_uri_handler(server, &ota_info);
+    http_timed_register(server, &ota_info);
 
     httpd_uri_t ota_upload = {
         .uri = "/api/ota",
         .method = HTTP_POST,
         .handler = ota_upload_handler
     };
-    httpd_register_uri_handler(server, &ota_upload);
+    http_timed_register(server, &ota_upload);
 
     return ESP_OK;
 }

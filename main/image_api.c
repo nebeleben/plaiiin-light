@@ -1,4 +1,5 @@
 #include "image_api.h"
+#include "http_timed.h"
 #include "image_store.h"
 #include "js_storage.h"
 #include "config_store.h"
@@ -263,7 +264,7 @@ static esp_err_t images_delete_handler(httpd_req_t *req)
 
 static void register_or_warn(httpd_handle_t server, const httpd_uri_t *u)
 {
-    esp_err_t err = httpd_register_uri_handler(server, u);
+    esp_err_t err = http_timed_register(server, u);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "register %s failed: %s", u->uri, esp_err_to_name(err));
     }

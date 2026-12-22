@@ -21,6 +21,7 @@
 // anything. Nothing called under the lock goes through a manual entry point
 // or waits for a task that could be waiting for the lock.
 #include "scene_run_priv.h"
+#include "http_timed.h"
 
 #ifdef CONFIG_PLAIIIN_TIMED_SCENES
 
@@ -571,7 +572,7 @@ static esp_err_t writes_handler(httpd_req_t *req)
 esp_err_t scene_run_register(httpd_handle_t server)
 {
     httpd_uri_t u = { .uri = "/api/debug/writes", .method = HTTP_GET, .handler = writes_handler };
-    esp_err_t err = httpd_register_uri_handler(server, &u);
+    esp_err_t err = http_timed_register(server, &u);
     if (err != ESP_OK) ESP_LOGE(TAG, "register /api/debug/writes failed: %s", esp_err_to_name(err));
     return err;
 }

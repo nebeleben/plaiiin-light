@@ -1,4 +1,5 @@
 #include "time_sync.h"
+#include "http_timed.h"
 #include "config_store.h"
 #include "pairing.h"
 #include "wifi.h"
@@ -293,7 +294,7 @@ esp_err_t time_sync_api_register(httpd_handle_t server)
     };
     esp_err_t first_err = ESP_OK;
     for (size_t i = 0; i < sizeof(routes) / sizeof(routes[0]); i++) {
-        esp_err_t err = httpd_register_uri_handler(server, &routes[i]);
+        esp_err_t err = http_timed_register(server, &routes[i]);
         if (err != ESP_OK) {
             // Almost always max_uri_handlers in http_server.c being too low.
             ESP_LOGE(TAG, "register %s failed: %s", routes[i].uri, esp_err_to_name(err));

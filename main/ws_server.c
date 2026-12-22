@@ -1,4 +1,5 @@
 #include "ws_server.h"
+#include "http_timed.h"
 #include "led_control.h"
 #include "wormhole.h"
 #include "light_api.h"
@@ -283,7 +284,7 @@ esp_err_t ws_server_register(httpd_handle_t server)
         .handler = ws_handler,
         .is_websocket = true
     };
-    httpd_register_uri_handler(server, &ws_uri);
+    http_timed_register(server, &ws_uri);
     return ESP_OK;
 }
 

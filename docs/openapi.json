@@ -97,7 +97,7 @@
       "get": {
         "operationId": "getHealth",
         "summary": "Health",
-        "description": "Heap, uptime, last reset reason, FPS and whether the lamp is in brown-out safe boot (panel held off until POST /api/power).",
+        "description": "Heap, uptime, last reset reason, FPS and whether the lamp is in brown-out safe boot (panel held off until POST /api/power). Also the slowest request since boot: the lamp serves one request at a time, so one that takes long holds up the rest, and a lamp that pings but does not answer for a while names that request here once it answers again.",
         "tags": [
           "system"
         ],
@@ -141,6 +141,28 @@
                     },
                     "safeBoot": {
                       "type": "boolean"
+                    },
+                    "slowest": {
+                      "type": "object",
+                      "description": "The request whose handler took longest since boot.",
+                      "properties": {
+                        "ms": {
+                          "type": "integer",
+                          "description": "How long it took, in milliseconds (0: none yet)."
+                        },
+                        "request": {
+                          "type": "string",
+                          "description": "Its method and path, without the query."
+                        },
+                        "at": {
+                          "type": "integer",
+                          "description": "When it ended, in seconds since boot."
+                        }
+                      }
+                    },
+                    "slowRequests": {
+                      "type": "integer",
+                      "description": "How many requests since boot took 5 s or more."
                     }
                   }
                 }

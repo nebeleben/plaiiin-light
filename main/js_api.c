@@ -1,4 +1,5 @@
 #include "js_api.h"
+#include "http_timed.h"
 #include "js_storage.h"
 #include "js_player.h"
 #include "led_control.h"
@@ -1133,7 +1134,7 @@ static esp_err_t bench_handler(httpd_req_t *req)
 /// 404s on routes that "should" exist.
 static void register_or_warn(httpd_handle_t server, const httpd_uri_t *u)
 {
-    esp_err_t err = httpd_register_uri_handler(server, u);
+    esp_err_t err = http_timed_register(server, u);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "register %s %s failed: %s",
                  u->method == HTTP_GET ? "GET" :

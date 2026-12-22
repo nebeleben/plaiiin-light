@@ -1,4 +1,5 @@
 #include "ai_key_api.h"
+#include "http_timed.h"
 #include "config_store.h"
 #include "factory_reset.h"
 #include "mdns_service.h"
@@ -249,25 +250,25 @@ static esp_err_t mqtt_post_handler(httpd_req_t *req)
 esp_err_t ai_key_api_register(httpd_handle_t server)
 {
     httpd_uri_t get = {.uri="/api/ai/key", .method=HTTP_GET, .handler=key_get_handler};
-    httpd_register_uri_handler(server, &get);
+    http_timed_register(server, &get);
     httpd_uri_t put = {.uri="/api/ai/key", .method=HTTP_PUT, .handler=key_put_handler};
-    httpd_register_uri_handler(server, &put);
+    http_timed_register(server, &put);
     httpd_uri_t del = {.uri="/api/ai/key", .method=HTTP_DELETE, .handler=key_delete_handler};
-    httpd_register_uri_handler(server, &del);
+    http_timed_register(server, &del);
     httpd_uri_t reset = {.uri="/api/reset", .method=HTTP_POST, .handler=reset_handler};
-    httpd_register_uri_handler(server, &reset);
+    http_timed_register(server, &reset);
 
     httpd_uri_t pg = {.uri="/api/pair", .method=HTTP_GET, .handler=pair_get_handler};
-    httpd_register_uri_handler(server, &pg);
+    http_timed_register(server, &pg);
     httpd_uri_t pp = {.uri="/api/pair", .method=HTTP_POST, .handler=pair_post_handler};
-    httpd_register_uri_handler(server, &pp);
+    http_timed_register(server, &pp);
     httpd_uri_t pd = {.uri="/api/pair", .method=HTTP_DELETE, .handler=pair_delete_handler};
-    httpd_register_uri_handler(server, &pd);
+    http_timed_register(server, &pd);
 
     httpd_uri_t mg = {.uri="/api/mqtt", .method=HTTP_GET,  .handler=mqtt_get_handler};
-    httpd_register_uri_handler(server, &mg);
+    http_timed_register(server, &mg);
     httpd_uri_t mp = {.uri="/api/mqtt", .method=HTTP_POST, .handler=mqtt_post_handler};
-    httpd_register_uri_handler(server, &mp);
+    http_timed_register(server, &mp);
 
     ESP_LOGI(TAG, "AI key + reset + pair + mqtt endpoints registered");
     return ESP_OK;

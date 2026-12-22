@@ -15,4 +15,5 @@ test:
 	cc -std=c11 -Wall -Werror -Istubs -I../../main -I$(TMPDIR)/hc_gen $(TMPDIR)/hc_gen/carousel_params.c $(TMPDIR)/hc_gen/dynfire_params.c test_hardcoded_params.c -o $(TMPDIR)/test_hardcoded_params && $(TMPDIR)/test_hardcoded_params
 	cc -std=c11 -O1 -Wall -Werror -I../../main ../../main/swarm_order.c test_swarm_order.c -o $(TMPDIR)/test_swarm_order && $(TMPDIR)/test_swarm_order
 	cc -std=c11 -O1 -Wall -Werror -I../../main ../../main/swarm_ver.c test_swarm_ver.c -o $(TMPDIR)/test_swarm_ver && $(TMPDIR)/test_swarm_ver
+	cc -std=c11 -Wall -Werror -I../../main ../../main/http_slowest.c test_http_slowest.c -o $(TMPDIR)/test_http_slowest && $(TMPDIR)/test_http_slowest
 	cc -std=c11 -Wall -Werror -I../../main test_net_name.c -o $(TMPDIR)/test_net_name && $(TMPDIR)/test_net_name

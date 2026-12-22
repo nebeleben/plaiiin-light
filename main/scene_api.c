@@ -29,6 +29,7 @@
 //                                               (409 when <name> holds a timeline)
 //   POST   /api/scenes/<name>/activate user     apply it; optional body {"startAt","on"}
 #include "scene_api.h"
+#include "http_timed.h"
 #include "scene_store.h"
 #include "scene_order.h"
 #include "light_api.h"
@@ -916,10 +917,10 @@ esp_err_t scene_api_register(httpd_handle_t server)
     httpd_uri_t put  = { .uri = "/api/scenes/*", .method = HTTP_PUT,    .handler = scene_put_handler };
     httpd_uri_t del  = { .uri = "/api/scenes/*", .method = HTTP_DELETE, .handler = scene_delete_handler };
     httpd_uri_t post = { .uri = "/api/scenes/*", .method = HTTP_POST,   .handler = scene_post_handler };
-    httpd_register_uri_handler(server, &list);
-    httpd_register_uri_handler(server, &get);
-    httpd_register_uri_handler(server, &put);
-    httpd_register_uri_handler(server, &del);
-    httpd_register_uri_handler(server, &post);
+    http_timed_register(server, &list);
+    http_timed_register(server, &get);
+    http_timed_register(server, &put);
+    http_timed_register(server, &del);
+    http_timed_register(server, &post);
     return ESP_OK;
 }

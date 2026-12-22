@@ -1,4 +1,5 @@
 #include "keys.h"
+#include "http_timed.h"
 #include "ai_access.h"
 #include "config_store.h"
 #include "esp_log.h"
@@ -654,23 +655,23 @@ static esp_err_t whoami_handler(httpd_req_t *req)
 void keys_api_register(httpd_handle_t server)
 {
     httpd_uri_t whoami = { .uri = "/api/whoami", .method = HTTP_GET, .handler = whoami_handler };
-    httpd_register_uri_handler(server, &whoami);
+    http_timed_register(server, &whoami);
 
     httpd_uri_t kget = { .uri = "/api/keys", .method = HTTP_GET, .handler = keys_get_handler };
-    httpd_register_uri_handler(server, &kget);
+    http_timed_register(server, &kget);
     httpd_uri_t kpost = { .uri = "/api/keys", .method = HTTP_POST, .handler = keys_post_handler };
-    httpd_register_uri_handler(server, &kpost);
+    http_timed_register(server, &kpost);
     // Wildcard routes for the per-id operations. POST /api/keys/<id>/revoke,
     // DELETE /api/keys/<id>. The exact /api/keys routes above are registered
     // first so the matcher prefers them.
     httpd_uri_t krevoke = { .uri = "/api/keys/*", .method = HTTP_POST, .handler = keys_revoke_handler };
-    httpd_register_uri_handler(server, &krevoke);
+    http_timed_register(server, &krevoke);
     httpd_uri_t kdel = { .uri = "/api/keys/*", .method = HTTP_DELETE, .handler = keys_delete_handler };
-    httpd_register_uri_handler(server, &kdel);
+    http_timed_register(server, &kdel);
     // PATCH /api/keys/<id> — edit an AI key. Last registration on the server:
     // log a full handler table instead of failing silently.
     httpd_uri_t kpatch = { .uri = "/api/keys/*", .method = HTTP_PATCH, .handler = keys_patch_handler };
-    esp_err_t perr = httpd_register_uri_handler(server, &kpatch);
+    esp_err_t perr = http_timed_register(server, &kpatch);
     if (perr != ESP_OK) {
         ESP_LOGE(TAG, "PATCH /api/keys/* not registered: %s", esp_err_to_name(perr));
     }

@@ -1,4 +1,5 @@
 #include "light_api.h"
+#include "http_timed.h"
 #include "led_control.h"
 #include "ws_server.h"
 #include "config_store.h"
@@ -1707,14 +1708,14 @@ esp_err_t light_api_register(httpd_handle_t server)
         .method = HTTP_POST,
         .handler = power_handler
     };
-    httpd_register_uri_handler(server, &power);
+    http_timed_register(server, &power);
 
     httpd_uri_t color = {
         .uri = "/api/color",
         .method = HTTP_POST,
         .handler = color_handler
     };
-    httpd_register_uri_handler(server, &color);
+    http_timed_register(server, &color);
 
     // PlanV3 V2.4 — draw-to-lamp. POST saves a drawn frame (creator+); GET
     // reads it back for re-editing (user+).
@@ -1723,42 +1724,42 @@ esp_err_t light_api_register(httpd_handle_t server)
         .method = HTTP_POST,
         .handler = frame_post_handler
     };
-    httpd_register_uri_handler(server, &frame_post);
+    http_timed_register(server, &frame_post);
 
     httpd_uri_t frame_get = {
         .uri = "/api/frame",
         .method = HTTP_GET,
         .handler = frame_get_handler
     };
-    httpd_register_uri_handler(server, &frame_get);
+    http_timed_register(server, &frame_get);
 
     httpd_uri_t brightness_get = {
         .uri = "/api/brightness",
         .method = HTTP_GET,
         .handler = brightness_get_handler
     };
-    httpd_register_uri_handler(server, &brightness_get);
+    http_timed_register(server, &brightness_get);
 
     httpd_uri_t brightness_set = {
         .uri = "/api/brightness",
         .method = HTTP_POST,
         .handler = brightness_set_handler
     };
-    httpd_register_uri_handler(server, &brightness_set);
+    http_timed_register(server, &brightness_set);
 
     httpd_uri_t state_get = {
         .uri = "/api/state",
         .method = HTTP_GET,
         .handler = state_get_handler
     };
-    httpd_register_uri_handler(server, &state_get);
+    http_timed_register(server, &state_get);
 
     httpd_uri_t name_post = {
         .uri = "/api/name",
         .method = HTTP_POST,
         .handler = name_post_handler
     };
-    esp_err_t nerr = httpd_register_uri_handler(server, &name_post);
+    esp_err_t nerr = http_timed_register(server, &name_post);
     if (nerr != ESP_OK) {
         ESP_LOGE(TAG, "POST /api/name not registered: %s", esp_err_to_name(nerr));
     }
@@ -1768,98 +1769,98 @@ esp_err_t light_api_register(httpd_handle_t server)
         .method = HTTP_GET,
         .handler = base_color_get_handler
     };
-    httpd_register_uri_handler(server, &base_color_get);
+    http_timed_register(server, &base_color_get);
 
     httpd_uri_t fade_get = {
         .uri = "/api/fade",
         .method = HTTP_GET,
         .handler = fade_get_handler
     };
-    httpd_register_uri_handler(server, &fade_get);
+    http_timed_register(server, &fade_get);
 
     httpd_uri_t fade_set = {
         .uri = "/api/fade",
         .method = HTTP_POST,
         .handler = fade_set_handler
     };
-    httpd_register_uri_handler(server, &fade_set);
+    http_timed_register(server, &fade_set);
 
     httpd_uri_t fade_debug = {
         .uri = "/api/fade/debug",
         .method = HTTP_GET,
         .handler = fade_debug_handler
     };
-    httpd_register_uri_handler(server, &fade_debug);
+    http_timed_register(server, &fade_debug);
 
     httpd_uri_t ap_js_get = {
         .uri = "/api/ap_js",
         .method = HTTP_GET,
         .handler = ap_js_get_handler
     };
-    httpd_register_uri_handler(server, &ap_js_get);
+    http_timed_register(server, &ap_js_get);
 
     httpd_uri_t ap_js_set = {
         .uri = "/api/ap_js",
         .method = HTTP_POST,
         .handler = ap_js_set_handler
     };
-    httpd_register_uri_handler(server, &ap_js_set);
+    http_timed_register(server, &ap_js_set);
 
     httpd_uri_t limits_get = {
         .uri = "/api/limits",
         .method = HTTP_GET,
         .handler = limits_get_handler
     };
-    httpd_register_uri_handler(server, &limits_get);
+    http_timed_register(server, &limits_get);
 
     httpd_uri_t limits_set = {
         .uri = "/api/limits",
         .method = HTTP_POST,
         .handler = limits_set_handler
     };
-    httpd_register_uri_handler(server, &limits_set);
+    http_timed_register(server, &limits_set);
 
     httpd_uri_t grid_get = {
         .uri = "/api/grid",
         .method = HTTP_GET,
         .handler = grid_get_handler
     };
-    httpd_register_uri_handler(server, &grid_get);
+    http_timed_register(server, &grid_get);
 
     httpd_uri_t grid_set = {
         .uri = "/api/grid",
         .method = HTTP_POST,
         .handler = grid_set_handler
     };
-    httpd_register_uri_handler(server, &grid_set);
+    http_timed_register(server, &grid_set);
 
     httpd_uri_t orientation_get = {
         .uri = "/api/orientation",
         .method = HTTP_GET,
         .handler = orientation_get_handler
     };
-    httpd_register_uri_handler(server, &orientation_get);
+    http_timed_register(server, &orientation_get);
 
     httpd_uri_t orientation_set = {
         .uri = "/api/orientation",
         .method = HTTP_POST,
         .handler = orientation_set_handler
     };
-    httpd_register_uri_handler(server, &orientation_set);
+    http_timed_register(server, &orientation_set);
 
     httpd_uri_t mode_get = {
         .uri = "/api/mode",
         .method = HTTP_GET,
         .handler = mode_get_handler
     };
-    httpd_register_uri_handler(server, &mode_get);
+    http_timed_register(server, &mode_get);
 
     httpd_uri_t mode_set_put = {
         .uri = "/api/mode",
         .method = HTTP_PUT,
         .handler = mode_set_handler
     };
-    httpd_register_uri_handler(server, &mode_set_put);
+    http_timed_register(server, &mode_set_put);
 
     // Keep POST for backwards compatibility with the older clients that
     // pre-date the PUT split.
@@ -1868,37 +1869,37 @@ esp_err_t light_api_register(httpd_handle_t server)
         .method = HTTP_POST,
         .handler = mode_set_handler
     };
-    httpd_register_uri_handler(server, &mode_set_post);
+    http_timed_register(server, &mode_set_post);
 
     httpd_uri_t bt_get = {.uri = "/api/bt", .method = HTTP_GET, .handler = bt_get_handler};
-    httpd_register_uri_handler(server, &bt_get);
+    http_timed_register(server, &bt_get);
     httpd_uri_t bt_put = {.uri = "/api/bt", .method = HTTP_PUT, .handler = bt_set_handler};
-    httpd_register_uri_handler(server, &bt_put);
+    http_timed_register(server, &bt_put);
 
     // Phase 29 — wormhole render mode. GET is user, POST is admin, the
     // creative patch is creator. All three 404 for non-wormhole lamps.
     httpd_uri_t wormhole_get = {
         .uri = "/api/wormhole", .method = HTTP_GET, .handler = wormhole_get_handler
     };
-    httpd_register_uri_handler(server, &wormhole_get);
+    http_timed_register(server, &wormhole_get);
     httpd_uri_t wormhole_post = {
         .uri = "/api/wormhole", .method = HTTP_POST, .handler = wormhole_post_handler
     };
-    httpd_register_uri_handler(server, &wormhole_post);
+    http_timed_register(server, &wormhole_post);
     httpd_uri_t wormhole_creative = {
         .uri = "/api/wormhole/creative", .method = HTTP_POST, .handler = wormhole_creative_handler
     };
-    httpd_register_uri_handler(server, &wormhole_creative);
+    http_timed_register(server, &wormhole_creative);
 
     // PlanV3 V2.5 Task 1 — swarm_radio coexistence spike debug surface.
     httpd_uri_t swarm_ping = {
         .uri = "/api/swarm/ping", .method = HTTP_POST, .handler = swarm_ping_handler
     };
-    httpd_register_uri_handler(server, &swarm_ping);
+    http_timed_register(server, &swarm_ping);
     httpd_uri_t swarm_stats = {
         .uri = "/api/swarm/stats", .method = HTTP_GET, .handler = swarm_stats_handler
     };
-    httpd_register_uri_handler(server, &swarm_stats);
+    http_timed_register(server, &swarm_stats);
 
     // PlanV3 V2.5 Task 3 — /api/swarm provisioning (join/leave/enable). GET,
     // POST and DELETE on the same "/api/swarm" URI are three distinct
@@ -1906,19 +1907,19 @@ esp_err_t light_api_register(httpd_handle_t server)
     httpd_uri_t swarm_get = {
         .uri = "/api/swarm", .method = HTTP_GET, .handler = swarm_get_handler
     };
-    httpd_register_uri_handler(server, &swarm_get);
+    http_timed_register(server, &swarm_get);
     httpd_uri_t swarm_post = {
         .uri = "/api/swarm", .method = HTTP_POST, .handler = swarm_post_handler
     };
-    httpd_register_uri_handler(server, &swarm_post);
+    http_timed_register(server, &swarm_post);
     httpd_uri_t swarm_delete = {
         .uri = "/api/swarm", .method = HTTP_DELETE, .handler = swarm_delete_handler
     };
-    httpd_register_uri_handler(server, &swarm_delete);
+    http_timed_register(server, &swarm_delete);
     httpd_uri_t swarm_enable = {
         .uri = "/api/swarm/enable", .method = HTTP_POST, .handler = swarm_enable_handler
     };
-    httpd_register_uri_handler(server, &swarm_enable);
+    http_timed_register(server, &swarm_enable);
 
     return ESP_OK;
 }

@@ -1,4 +1,5 @@
 #include "reset_key_api.h"
+#include "http_timed.h"
 #include "config_store.h"
 #include "factory_reset.h"
 #include "pairing.h"
@@ -118,13 +119,13 @@ static esp_err_t reset_key_redeem_handler(httpd_req_t *req)
 esp_err_t reset_key_api_register(httpd_handle_t server)
 {
     httpd_uri_t post = {.uri = "/api/reset-key", .method = HTTP_POST,   .handler = reset_key_post_handler};
-    httpd_register_uri_handler(server, &post);
+    http_timed_register(server, &post);
     httpd_uri_t del  = {.uri = "/api/reset-key", .method = HTTP_DELETE, .handler = reset_key_delete_handler};
-    httpd_register_uri_handler(server, &del);
+    http_timed_register(server, &del);
     httpd_uri_t get  = {.uri = "/api/reset-key", .method = HTTP_GET,    .handler = reset_key_get_handler};
-    httpd_register_uri_handler(server, &get);
+    http_timed_register(server, &get);
     httpd_uri_t redeem = {.uri = "/api/reset-key/redeem", .method = HTTP_POST, .handler = reset_key_redeem_handler};
-    httpd_register_uri_handler(server, &redeem);
+    http_timed_register(server, &redeem);
     ESP_LOGI(TAG, "Recovery-key endpoints registered");
     return ESP_OK;
 }
