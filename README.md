@@ -212,7 +212,7 @@ explicitly welcome.
 
 ## Latest release
 
-**Current firmware: v2.9.0** — grab it from the
+**Current firmware: v2.10.0** — grab it from the
 [releases page](https://github.com/nebeleben/plaiiin-light/releases/latest).
 Every release ships, per form and per chip (classic ESP32, ESP32-C3,
 ESP32-C6 and ESP32-C5, the RISC-V ones with an `-esp32c3` / `-esp32c6` /
@@ -222,6 +222,24 @@ an ESP Web Tools manifest for browser flashing, and `SHA256SUMS`.
 
 What's new in the 2.x line:
 
+- **v2.10.0** — timed scenes. A scene can now carry a timeline: up to 16
+  cues, each changing the look a set time after the start (fading over a set
+  time where it can glide), and optionally a loop of up to 60 minutes. Lamps
+  started together, or a whole swarm, start at one common moment
+  (`startAt`, unix ms) and stay in step; a run survives a restart and picks
+  up at its clock position. `GET /api` reports `timedScenes`, the state has
+  `timeline` (position, length, loop, waiting), and capturing onto a timed
+  scene is refused (409) so its timeline is never lost. The ESP32-C5 plays
+  timed scenes and stays on 2.4 GHz so it can swarm. Swarms: a member that
+  missed a change catches up within about 15 s, and changes made on two
+  lamps at the same moment end alike. Storage: the free space shown is what
+  a write can really get, a full lamp refuses a save at once (507), a failed
+  write leaves what the lamp held, and effect and scene names may be 32
+  characters long. Also: a full factory reset erases the stored scenes, the
+  router lists a lamp as `plaiiinlamp-<name>`, time sync keeps the fastest
+  of four replies, `/api/health` names the slowest request since boot, and
+  a paired ESP32-C5 lamp no longer opens `/ws` without a valid key.
+  API version 2.9.0 (additive).
 - **v2.9.0** — single-button control. A lamp whose only hardware button is
   the on/off button can now step through what it shows: press for power,
   double-press for the next scene (while a scene is showing) or the next
