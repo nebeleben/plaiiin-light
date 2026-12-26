@@ -295,14 +295,17 @@ static esp_err_t form_prompt_get_handler(httpd_req_t *req)
 
     bool is_wormhole = wormhole_is_wormhole();
 
-    char def[1024] = {0}, ovr[1024] = {0};
-    form_prompt_build_default(def, sizeof(def));
+    // def holds a generated custom-form text (up to FORM_PROMPT_MAX): heap, not stack.
+    char *def = calloc(1, FORM_PROMPT_MAX);
+    if (!def) return ESP_FAIL;
+    char ovr[1024] = {0};
+    form_prompt_build_default(def, FORM_PROMPT_MAX);
     bool has_override =
         (config_store_get_str(CONFIG_KEY_FORM_PROMPT, ovr, sizeof(ovr)) == ESP_OK && ovr[0]);
 
-    size_t cap = 8192;
+    size_t cap = 12288;
     char *json = malloc(cap);
-    if (!json) return ESP_FAIL;
+    if (!json) { free(def); return ESP_FAIL; }
     json[0] = '\0';
     strcat(json, "{\"form\":\"");
     json_escape_append(lamp_form, json, cap);
@@ -334,6 +337,7 @@ static esp_err_t form_prompt_get_handler(httpd_req_t *req)
     httpd_resp_set_type(req, "application/json");
     httpd_resp_sendstr(req, json);
     free(json);
+    free(def);
     return ESP_OK;
 }
 

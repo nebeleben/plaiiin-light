@@ -2,6 +2,7 @@
 #include "config_store.h"
 #include "led_control.h"
 #include "wormhole.h"
+#include "lamp_form.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -238,6 +239,13 @@ static void apply_subst(const char *tpl, char *out, size_t max,
 
 void form_prompt_build_for_mode(int mode, char *out, size_t max_len)
 {
+#ifdef LAMPOS_FORM_STRIP
+    // A lamp running a custom form: the text is generated from the form.
+    if (lamp_form_applied()) {
+        form_text_describe(lamp_form_get(), out, max_len);
+        return;
+    }
+#endif
     char lamp_type[32], lamp_form[32];
     config_get_str_or(CONFIG_KEY_LAMP_TYPE, lamp_type, sizeof(lamp_type), CONFIG_PLAIIIN_LAMP_TYPE);
     config_get_str_or(CONFIG_KEY_LAMP_FORM, lamp_form, sizeof(lamp_form), CONFIG_PLAIIIN_FORM);

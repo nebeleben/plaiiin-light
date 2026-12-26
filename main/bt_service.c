@@ -11,6 +11,7 @@
 #include "ws_server.h"
 #include "pairing.h"
 #include "form_prompt.h"
+#include "form_text.h"
 #include "ota_update.h"
 #include "factory_reset.h"
 
@@ -658,9 +659,9 @@ static int access_fetch_meta(uint16_t conn, uint16_t attr,
             // Effective form descriptor (NVS override or firmware default).
             // Can exceed a single GATT read, so it streams via fetch_data like
             // a script source does.
-            char *out = malloc(2048);
+            char *out = malloc(FORM_PROMPT_MAX);
             if (!out) return BLE_ATT_ERR_INSUFFICIENT_RES;
-            form_prompt_get_effective(out, 2048);
+            form_prompt_get_effective(out, FORM_PROMPT_MAX);
             s_fetch.buf = out;
             s_fetch.total = strlen(out);
             s_fetch.active = true;

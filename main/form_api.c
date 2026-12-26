@@ -74,7 +74,11 @@ static cJSON *segments_json(const lamp_form_t *f)
     if (!arr) return NULL;
     for (int i = 0; i < f->n_segments; i++) {
         const form_segment_t *s = &f->segments[i];
+#ifdef LAMPOS_FORM_STRIP
         add_segment(arr, form_kind_word(s->kind), s->w * s->h, s->w, s->h, s->first);
+#else
+        add_segment(arr, "strip", s->w * s->h, s->w, s->h, s->first);   /* never reached: no stored form */
+#endif
     }
     return arr;
 }
@@ -171,7 +175,11 @@ static esp_err_t send_count_conflict(httpd_req_t *req, const char *text, size_t 
     lamp_form_t *f = malloc(sizeof(*f));
     int total = 0, line = 0;
     char err[96];
+#ifdef LAMPOS_FORM_STRIP
     if (f && form_text_parse(text, len, f, &line, err, sizeof(err))) total = f->count;
+#else
+    (void)text; (void)len; (void)line; (void)err;   /* never reached: forms need the strip build */
+#endif
     free(f);
     cJSON *o = cJSON_CreateObject();
     if (o) {
@@ -274,8 +282,13 @@ static esp_err_t form_check_handler(httpd_req_t *req)
     esp_err_t ret;
     if (!f) {
         ret = send_json(req, "500 Internal Server Error", NULL);
+#ifdef LAMPOS_FORM_STRIP
     } else if (!form_text_parse(text, len, f, &line, err, sizeof(err))) {
         ret = send_error(req, "400 Bad Request", err, line);
+#else
+    } else if (line < 0) {   /* never reached: forms need the strip build */
+        ret = send_error(req, "400 Bad Request", err, line);
+#endif
     } else {
         cJSON *o = cJSON_CreateObject();
         if (o) {

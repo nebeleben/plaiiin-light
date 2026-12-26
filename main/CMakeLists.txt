@@ -107,6 +107,14 @@ endforeach()
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/gen-portal-gz.py")
 
+# Custom forms exist only on the strip build: the parser, the wiring table and
+# the storage are not linked elsewhere; lamp_form_none.c answers lamp_form.h.
+if(LAMPOS_FORM STREQUAL "strip")
+    set(LAMPOS_FORM_SRCS "form_text.c" "form_map.c" "lamp_form.c")
+else()
+    set(LAMPOS_FORM_SRCS "lamp_form_none.c")
+endif()
+
 idf_component_register(
     SRCS
         "main.c"
@@ -150,9 +158,7 @@ idf_component_register(
         "timeline_json.c"
         "pairing.c"
         "form_prompt.c"
-        "form_text.c"
-        "form_map.c"
-        "lamp_form.c"
+        ${LAMPOS_FORM_SRCS}
         "keys.c"
         "ai_access.c"
         "wormhole.c"
@@ -196,3 +202,6 @@ idf_component_register(
 # Bake the form name into the firmware as a compile-time constant so the OTA
 # check in light_api.c can verify the incoming binary matches the device.
 target_compile_definitions(${COMPONENT_LIB} PRIVATE LAMPOS_FORM_STR=\"${LAMPOS_FORM}\")
+if(LAMPOS_FORM STREQUAL "strip")
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE LAMPOS_FORM_STRIP)
+endif()
