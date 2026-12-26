@@ -240,9 +240,11 @@ static void apply_subst(const char *tpl, char *out, size_t max,
 void form_prompt_build_for_mode(int mode, char *out, size_t max_len)
 {
 #ifdef LAMPOS_FORM_STRIP
-    // A lamp running a custom form: the text is generated from the form.
-    if (lamp_form_applied()) {
-        form_text_describe(lamp_form_get(), out, max_len);
+    // A lamp running a custom form: the text is generated from the form. The
+    // pointer is taken once: a form being removed reads as no form.
+    const lamp_form_t *cf = lamp_form_applied() ? lamp_form_get() : NULL;
+    if (cf) {
+        form_text_describe(cf, out, max_len);
         return;
     }
 #endif

@@ -59,6 +59,50 @@ static bool parse_num(span_t w, long *v)
     return true;
 }
 
+/* Length of the well-formed UTF-8 sequence at p (n bytes left), 0 when it is not one:
+ * a stray continuation byte, an overlong form, a surrogate, a code point above
+ * U+10FFFF or a sequence cut short. */
+static size_t utf8_len(const unsigned char *p, size_t n)
+{
+    unsigned c = p[0], lo = 0x80, hi = 0xBF;
+    size_t len;
+    if (c < 0x80) return 1;
+    if (c >= 0xC2 && c <= 0xDF) len = 2;
+    else if (c >= 0xE0 && c <= 0xEF) {
+        len = 3;
+        if (c == 0xE0) lo = 0xA0;   /* overlong */
+        if (c == 0xED) hi = 0x9F;   /* U+D800..DFFF */
+    } else if (c >= 0xF0 && c <= 0xF4) {
+        len = 4;
+        if (c == 0xF0) lo = 0x90;   /* overlong */
+        if (c == 0xF4) hi = 0x8F;   /* above U+10FFFF */
+    } else {
+        return 0;
+    }
+    if (n < len || p[1] < lo || p[1] > hi) return 0;
+    for (size_t i = 2; i < len; i++)
+        if ((p[i] & 0xC0) != 0x80) return 0;
+    return len;
+}
+
+/* The 1-based line of the first byte that is not text (invalid UTF-8, NUL, a control
+ * other than tab, CR and LF, or DEL), 0 when there is none. The lamp hands the stored
+ * text and its name and note out in JSON, which such bytes would break. */
+static int first_bad_line(const char *text, size_t len)
+{
+    const unsigned char *t = (const unsigned char *)text;
+    int line = 1;
+    for (size_t i = 0; i < len;) {
+        unsigned c = t[i];
+        if (c == '\n') line++;
+        if ((c < 0x20 && c != '\t' && c != '\r' && c != '\n') || c == 0x7F) return line;
+        size_t n = utf8_len(t + i, len - i);
+        if (!n) return line;
+        i += n;
+    }
+    return 0;
+}
+
 static void fail(int *err_line, char *err, size_t err_size, int line, const char *fmt, span_t w)
 {
     *err_line = line;
@@ -75,6 +119,8 @@ bool form_text_parse(const char *text, size_t len, lamp_form_t *out,
 #define FAILW(line, fmt, w) do { fail(err_line, err, err_size, (line), (fmt), (w)); return false; } while (0)
 
     if (len > FORM_MAX_TEXT) FAIL(0, "text is longer than %d bytes", FORM_MAX_TEXT);
+    int bad = first_bad_line(text, len);
+    if (bad) FAIL(bad, "invalid character");
     memset(out, 0, sizeof *out);
     bool have_name = false;
     size_t note_len = 0;

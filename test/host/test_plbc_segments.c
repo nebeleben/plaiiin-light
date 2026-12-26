@@ -1,5 +1,6 @@
 // Host test: scripts see the segment a pixel is in (seg, segs, kind, sx, sy, sw, sh, sidx).
-// `--dump` prints the base64 of the probe script's bytecode (pasted into the Swift tests).
+// `--dump` prints the base64 of the probe script's bytecode, `--dump 2` the second probe's
+// (both pasted into the Swift tests, PlbcSegmentsTests).
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -45,13 +46,21 @@ static void expect(const char *what, const char *body, int w, int h,
 
 #define SH(expr) "function shade(x,y,idx,frame,base,params){ " expr " }"
 
+// Probe 1 reads seg, kind, sx and sy; probe 2 reads segs, sw, sh, sidx (and sx, sy) on a
+// matrix that is not square, so a swapped w/h or a wrong opcode shows.
+#define PROBE1 SH("emit(seg * 16 + kind, sx, sy);")
+#define PROBE2 SH("emit(segs * 16 + sh, sw * 16 + sy, sidx * 16 + sx);")
+
+// strip 4, then matrix 5x3
+static const plbc_segment_t M[2] = { { 0, 4, 1, 0 }, { 4, 5, 3, 2 } };
+
 int main(int argc, char **argv)
 {
     if (argc > 1 && strcmp(argv[1], "--dump") == 0) {
         static plbc_program_t prog;
         static uint8_t buf[8192];
         char err[128];
-        const char *src = SH("emit(seg * 16 + kind, sx, sy);");
+        const char *src = (argc > 2 && strcmp(argv[2], "2") == 0) ? PROBE2 : PROBE1;
         if (plbc_compile(src, strlen(src), &prog, err, sizeof err) != ESP_OK) { puts(err); return 1; }
         int n = plbc_serialize(&prog, buf, sizeof buf);
         static const char tbl[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -85,6 +94,16 @@ int main(int argc, char **argv)
     // pixel past the last segment: last segment's values, sidx counted on
     static const plbc_segment_t S2[2] = { { 0, 4, 1, 0 }, { 4, 2, 2, 2 } };
     expect("past last", SH("emit(seg, sx, sidx);"), 10, 1, S2, 2, 9, 1, 1, 5);
+    // segments totalling 148 on a 150x1 grid: pixel 149 is the strip's sidx 61
+    expect("past last 150 probe1", PROBE1, 150, 1, T, 3, 149, 32, 1, 1);
+    expect("past last 150 sidx", SH("emit(seg, sx, sidx);"), 150, 1, T, 3, 149, 2, 1, 61);
+
+    // probe 2 on strip 4 + matrix 5x3 (19 LEDs)
+    expect("probe2 strip p2",  PROBE2, 19, 1, M, 2, 2,  33, 64, 34);
+    expect("probe2 matrix p11", PROBE2, 19, 1, M, 2, 11, 35, 81, 114);
+    expect("probe2 matrix p18", PROBE2, 19, 1, M, 2, 18, 35, 82, 228);
+    expect("probe2 past last",  PROBE2, 20, 1, M, 2, 19, 35, 83, 240);
+
     // going backwards restarts the lookup
     {
         static plbc_program_t prog; static plbc_runtime_t rt;
@@ -100,6 +119,7 @@ int main(int argc, char **argv)
     }
 
     expect("own let sx",    SH("let sx = 7; emit(sx, 0, 0);"), 148, 1, T, 3, 53, 7, 0, 0);
+    expect("own let seg",   SH("let seg = 5; emit(seg, segs, 0);"), 148, 1, T, 3, 53, 5, 3, 0);
     expect("own @state seg", "// @state seg: 9\n" SH("emit(seg, 0, 0);"), 148, 1, T, 3, 53, 9, 0, 0);
     expect("let x keeps order", SH("let x = 1; emit(x, 0, 0);"), 30, 1, NULL, 0, 5, 5, 0, 0);
 

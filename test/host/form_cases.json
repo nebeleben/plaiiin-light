@@ -288,6 +288,603 @@
     "line": 3,
     "message": "note is longer than 400 bytes"
    }
+  },
+  {
+   "id": "name-max",
+   "text": "name nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\nstrip 1\n",
+   "form": {
+    "name": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+    "note": "",
+    "count": 1,
+    "segments": [
+     {
+      "kind": "strip",
+      "w": 1,
+      "h": 1,
+      "first": 0,
+      "reversed": false,
+      "top": 0,
+      "corner": "top-left",
+      "zigzag": false,
+      "columns": false
+     }
+    ]
+   }
+  },
+  {
+   "id": "note-max",
+   "text": "name A\nstrip 1\nnote yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\n",
+   "form": {
+    "name": "A",
+    "note": "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy",
+    "count": 1,
+    "segments": [
+     {
+      "kind": "strip",
+      "w": 1,
+      "h": 1,
+      "first": 0,
+      "reversed": false,
+      "top": 0,
+      "corner": "top-left",
+      "zigzag": false,
+      "columns": false
+     }
+    ]
+   }
+  },
+  {
+   "id": "note-max-joined",
+   "text": "name A\nstrip 1\nnote aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nnote bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n",
+   "form": {
+    "name": "A",
+    "note": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "count": 1,
+    "segments": [
+     {
+      "kind": "strip",
+      "w": 1,
+      "h": 1,
+      "first": 0,
+      "reversed": false,
+      "top": 0,
+      "corner": "top-left",
+      "zigzag": false,
+      "columns": false
+     }
+    ]
+   }
+  },
+  {
+   "id": "note-long-joined",
+   "text": "name A\nstrip 1\nnote aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nnote bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n",
+   "error": {
+    "line": 4,
+    "message": "note is longer than 400 bytes"
+   }
+  },
+  {
+   "id": "segments-max",
+   "text": "name A\nstrip 1\nstrip 1\nstrip 1\nstrip 1\nstrip 1\nstrip 1\nstrip 1\nstrip 1\nstrip 1\nstrip 1\nstrip 1\nstrip 1\nstrip 1\nstrip 1\nstrip 1\nstrip 1\n",
+   "form": {
+    "name": "A",
+    "note": "",
+    "count": 16,
+    "segments": [
+     {
+      "kind": "strip",
+      "w": 1,
+      "h": 1,
+      "first": 0,
+      "reversed": false,
+      "top": 0,
+      "corner": "top-left",
+      "zigzag": false,
+      "columns": false
+     },
+     {
+      "kind": "strip",
+      "w": 1,
+      "h": 1,
+      "first": 1,
+      "reversed": false,
+      "top": 0,
+      "corner": "top-left",
+      "zigzag": false,
+      "columns": false
+     },
+     {
+      "kind": "strip",
+      "w": 1,
+      "h": 1,
+      "first": 2,
+      "reversed": false,
+      "top": 0,
+      "corner": "top-left",
+      "zigzag": false,
+      "columns": false
+     },
+     {
+      "kind": "strip",
+      "w": 1,
+      "h": 1,
+      "first": 3,
+      "reversed": false,
+      "top": 0,
+      "corner": "top-left",
+      "zigzag": false,
+      "columns": false
+     },
+     {
+      "kind": "strip",
+      "w": 1,
+      "h": 1,
+      "first": 4,
+      "reversed": false,
+      "top": 0,
+      "corner": "top-left",
+      "zigzag": false,
+      "columns": false
+     },
+     {
+      "kind": "strip",
+      "w": 1,
+      "h": 1,
+      "first": 5,
+      "reversed": false,
+      "top": 0,
+      "corner": "top-left",
+      "zigzag": false,
+      "columns": false
+     },
+     {
+      "kind": "strip",
+      "w": 1,
+      "h": 1,
+      "first": 6,
+      "reversed": false,
+      "top": 0,
+      "corner": "top-left",
+      "zigzag": false,
+      "columns": false
+     },
+     {
+      "kind": "strip",
+      "w": 1,
+      "h": 1,
+      "first": 7,
+      "reversed": false,
+      "top": 0,
+      "corner": "top-left",
+      "zigzag": false,
+      "columns": false
+     },
+     {
+      "kind": "strip",
+      "w": 1,
+      "h": 1,
+      "first": 8,
+      "reversed": false,
+      "top": 0,
+      "corner": "top-left",
+      "zigzag": false,
+      "columns": false
+     },
+     {
+      "kind": "strip",
+      "w": 1,
+      "h": 1,
+      "first": 9,
+      "reversed": false,
+      "top": 0,
+      "corner": "top-left",
+      "zigzag": false,
+      "columns": false
+     },
+     {
+      "kind": "strip",
+      "w": 1,
+      "h": 1,
+      "first": 10,
+      "reversed": false,
+      "top": 0,
+      "corner": "top-left",
+      "zigzag": false,
+      "columns": false
+     },
+     {
+      "kind": "strip",
+      "w": 1,
+      "h": 1,
+      "first": 11,
+      "reversed": false,
+      "top": 0,
+      "corner": "top-left",
+      "zigzag": false,
+      "columns": false
+     },
+     {
+      "kind": "strip",
+      "w": 1,
+      "h": 1,
+      "first": 12,
+      "reversed": false,
+      "top": 0,
+      "corner": "top-left",
+      "zigzag": false,
+      "columns": false
+     },
+     {
+      "kind": "strip",
+      "w": 1,
+      "h": 1,
+      "first": 13,
+      "reversed": false,
+      "top": 0,
+      "corner": "top-left",
+      "zigzag": false,
+      "columns": false
+     },
+     {
+      "kind": "strip",
+      "w": 1,
+      "h": 1,
+      "first": 14,
+      "reversed": false,
+      "top": 0,
+      "corner": "top-left",
+      "zigzag": false,
+      "columns": false
+     },
+     {
+      "kind": "strip",
+      "w": 1,
+      "h": 1,
+      "first": 15,
+      "reversed": false,
+      "top": 0,
+      "corner": "top-left",
+      "zigzag": false,
+      "columns": false
+     }
+    ]
+   }
+  },
+  {
+   "id": "leds-max",
+   "text": "name A\nmatrix 64x16\n",
+   "form": {
+    "name": "A",
+    "note": "",
+    "count": 1024,
+    "segments": [
+     {
+      "kind": "matrix",
+      "w": 64,
+      "h": 16,
+      "first": 0,
+      "reversed": false,
+      "top": 0,
+      "corner": "top-left",
+      "zigzag": false,
+      "columns": false
+     }
+    ]
+   }
+  },
+  {
+   "id": "leds-max-strip",
+   "text": "name A\nstrip 1000\nring 24\n",
+   "form": {
+    "name": "A",
+    "note": "",
+    "count": 1024,
+    "segments": [
+     {
+      "kind": "strip",
+      "w": 1000,
+      "h": 1,
+      "first": 0,
+      "reversed": false,
+      "top": 0,
+      "corner": "top-left",
+      "zigzag": false,
+      "columns": false
+     },
+     {
+      "kind": "ring",
+      "w": 24,
+      "h": 1,
+      "first": 1000,
+      "reversed": false,
+      "top": 0,
+      "corner": "top-left",
+      "zigzag": false,
+      "columns": false
+     }
+    ]
+   }
+  },
+  {
+   "id": "leds-long-strip",
+   "text": "name A\nstrip 1025\n",
+   "error": {
+    "line": 2,
+    "message": "more than 1024 LEDs"
+   }
+  },
+  {
+   "id": "side-max",
+   "text": "name A\nmatrix 64x1\nmatrix 1x64\n",
+   "form": {
+    "name": "A",
+    "note": "",
+    "count": 128,
+    "segments": [
+     {
+      "kind": "matrix",
+      "w": 64,
+      "h": 1,
+      "first": 0,
+      "reversed": false,
+      "top": 0,
+      "corner": "top-left",
+      "zigzag": false,
+      "columns": false
+     },
+     {
+      "kind": "matrix",
+      "w": 1,
+      "h": 64,
+      "first": 64,
+      "reversed": false,
+      "top": 0,
+      "corner": "top-left",
+      "zigzag": false,
+      "columns": false
+     }
+    ]
+   }
+  },
+  {
+   "id": "side-high",
+   "text": "name A\nmatrix 1x65\n",
+   "error": {
+    "line": 2,
+    "message": "matrix side must be 1 to 64"
+   }
+  },
+  {
+   "id": "text-max",
+   "text": "name A\nstrip 1\n################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################\n",
+   "form": {
+    "name": "A",
+    "note": "",
+    "count": 1,
+    "segments": [
+     {
+      "kind": "strip",
+      "w": 1,
+      "h": 1,
+      "first": 0,
+      "reversed": false,
+      "top": 0,
+      "corner": "top-left",
+      "zigzag": false,
+      "columns": false
+     }
+    ]
+   }
+  },
+  {
+   "id": "text-long",
+   "text": "name A\nstrip 1\n#################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################################\n",
+   "error": {
+    "line": 0,
+    "message": "text is longer than 2048 bytes"
+   }
+  },
+  {
+   "id": "bad-byte-name",
+   "textHex": "6e616d652041ff420a737472697020310a",
+   "error": {
+    "line": 1,
+    "message": "invalid character"
+   }
+  },
+  {
+   "id": "bad-byte-note",
+   "textHex": "6e616d6520410a737472697020310a6e6f74652078ff0a",
+   "error": {
+    "line": 3,
+    "message": "invalid character"
+   }
+  },
+  {
+   "id": "bad-byte-comment",
+   "textHex": "2320ff0a6e616d6520410a737472697020310a",
+   "error": {
+    "line": 1,
+    "message": "invalid character"
+   }
+  },
+  {
+   "id": "cut-sequence",
+   "textHex": "6e616d6520410a6e6f7465204bc30a737472697020310a",
+   "error": {
+    "line": 2,
+    "message": "invalid character"
+   }
+  },
+  {
+   "id": "cut-sequence-end",
+   "textHex": "6e616d6520410a737472697020310a6e6f746520e282",
+   "error": {
+    "line": 3,
+    "message": "invalid character"
+   }
+  },
+  {
+   "id": "stray-continuation",
+   "textHex": "6e616d652080410a737472697020310a",
+   "error": {
+    "line": 1,
+    "message": "invalid character"
+   }
+  },
+  {
+   "id": "overlong",
+   "textHex": "6e616d6520c0af410a737472697020310a",
+   "error": {
+    "line": 1,
+    "message": "invalid character"
+   }
+  },
+  {
+   "id": "surrogate",
+   "textHex": "6e616d6520eda0800a737472697020310a",
+   "error": {
+    "line": 1,
+    "message": "invalid character"
+   }
+  },
+  {
+   "id": "above-max",
+   "textHex": "6e616d6520f49080800a737472697020310a",
+   "error": {
+    "line": 1,
+    "message": "invalid character"
+   }
+  },
+  {
+   "id": "nul-name",
+   "textHex": "6e616d65204100420a737472697020310a",
+   "error": {
+    "line": 1,
+    "message": "invalid character"
+   }
+  },
+  {
+   "id": "control-note",
+   "textHex": "6e616d6520410a737472697020310a6e6f7465206101620a",
+   "error": {
+    "line": 3,
+    "message": "invalid character"
+   }
+  },
+  {
+   "id": "esc-name",
+   "textHex": "6e616d65201b5b33316d410a737472697020310a",
+   "error": {
+    "line": 1,
+    "message": "invalid character"
+   }
+  },
+  {
+   "id": "del-name",
+   "textHex": "6e616d6520417f0a737472697020310a",
+   "error": {
+    "line": 1,
+    "message": "invalid character"
+   }
+  },
+  {
+   "id": "control-blank-line",
+   "textHex": "6e616d6520410a0c0a737472697020310a",
+   "error": {
+    "line": 2,
+    "message": "invalid character"
+   }
+  },
+  {
+   "id": "control-after-bad-line",
+   "textHex": "6e616d6520410a726e6720310a2320010a",
+   "error": {
+    "line": 3,
+    "message": "invalid character"
+   }
+  },
+  {
+   "id": "control-without-name",
+   "textHex": "737472697020310a01",
+   "error": {
+    "line": 2,
+    "message": "invalid character"
+   }
+  },
+  {
+   "id": "control-in-long-text",
+   "textHex": "6e616d652041010a23232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323",
+   "error": {
+    "line": 0,
+    "message": "text is longer than 2048 bytes"
+   }
+  },
+  {
+   "id": "utf8-everywhere",
+   "text": "# Küche ☀️ 🎈\nname Grüße 🎈\nstrip 1\nnote Lämpchen ☀️ über dem 😀 Tisch\n",
+   "form": {
+    "name": "Grüße 🎈",
+    "note": "Lämpchen ☀️ über dem 😀 Tisch",
+    "count": 1,
+    "segments": [
+     {
+      "kind": "strip",
+      "w": 1,
+      "h": 1,
+      "first": 0,
+      "reversed": false,
+      "top": 0,
+      "corner": "top-left",
+      "zigzag": false,
+      "columns": false
+     }
+    ]
+   }
+  },
+  {
+   "id": "cr-inside-line",
+   "text": "name A\rB\nstrip 1\r",
+   "form": {
+    "name": "A\rB",
+    "note": "",
+    "count": 1,
+    "segments": [
+     {
+      "kind": "strip",
+      "w": 1,
+      "h": 1,
+      "first": 0,
+      "reversed": false,
+      "top": 0,
+      "corner": "top-left",
+      "zigzag": false,
+      "columns": false
+     }
+    ]
+   }
+  },
+  {
+   "id": "tab-in-note",
+   "text": "name A\nstrip 1\nnote a\tb\n",
+   "form": {
+    "name": "A",
+    "note": "a\tb",
+    "count": 1,
+    "segments": [
+     {
+      "kind": "strip",
+      "w": 1,
+      "h": 1,
+      "first": 0,
+      "reversed": false,
+      "top": 0,
+      "corner": "top-left",
+      "zigzag": false,
+      "columns": false
+     }
+    ]
+   }
   }
  ]
 }

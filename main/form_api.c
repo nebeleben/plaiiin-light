@@ -230,8 +230,7 @@ static esp_err_t form_put_handler(httpd_req_t *req)
         break;
     }
     case LAMP_FORM_OK:
-    case LAMP_FORM_OK_RESTART:
-    default: {
+    case LAMP_FORM_OK_RESTART: {
         bool restart = (r == LAMP_FORM_OK_RESTART);
         cJSON *o = cJSON_CreateObject();
         if (o) {
@@ -246,6 +245,13 @@ static esp_err_t form_put_handler(httpd_req_t *req)
             vTaskDelay(pdMS_TO_TICKS(1000));
             esp_restart();
         }
+        break;
+    }
+    default: {   /* a result this handler does not know: never report it as stored */
+        ESP_LOGE(TAG, "form store: unexpected result %d", (int)r);
+        cJSON *o = cJSON_CreateObject();
+        if (o) cJSON_AddStringToObject(o, "error", "save failed");
+        ret = send_json(req, "500 Internal Server Error", o);
         break;
     }
     }
@@ -308,13 +314,22 @@ static esp_err_t form_check_handler(httpd_req_t *req)
 
 esp_err_t form_api_register(httpd_handle_t server)
 {
-    httpd_uri_t get   = { .uri = "/api/form",       .method = HTTP_GET,    .handler = form_get_handler };
-    httpd_uri_t put   = { .uri = "/api/form",       .method = HTTP_PUT,    .handler = form_put_handler };
-    httpd_uri_t del   = { .uri = "/api/form",       .method = HTTP_DELETE, .handler = form_delete_handler };
-    httpd_uri_t check = { .uri = "/api/form/check", .method = HTTP_POST,   .handler = form_check_handler };
-    http_timed_register(server, &get);
-    http_timed_register(server, &put);
-    http_timed_register(server, &del);
-    http_timed_register(server, &check);
-    return ESP_OK;
+    const httpd_uri_t routes[] = {
+        { .uri = "/api/form",       .method = HTTP_GET,    .handler = form_get_handler },
+        { .uri = "/api/form",       .method = HTTP_PUT,    .handler = form_put_handler },
+        { .uri = "/api/form",       .method = HTTP_DELETE, .handler = form_delete_handler },
+        { .uri = "/api/form/check", .method = HTTP_POST,   .handler = form_check_handler },
+    };
+    esp_err_t first_err = ESP_OK;
+    for (size_t i = 0; i < sizeof(routes) / sizeof(routes[0]); i++) {
+        esp_err_t err = http_timed_register(server, &routes[i]);
+        if (err != ESP_OK) {
+            /* Almost always max_uri_handlers in http_server.c being too low. A missing
+             * route answers 404, which every client reads as firmware without forms. */
+            ESP_LOGE(TAG, "register %s (method %d) failed: %s", routes[i].uri, (int)routes[i].method,
+                     esp_err_to_name(err));
+            if (first_err == ESP_OK) first_err = err;
+        }
+    }
+    return first_err;
 }

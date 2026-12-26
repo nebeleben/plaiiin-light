@@ -349,12 +349,17 @@ esp_err_t lamp_form_remove(void)
         ESP_LOGW(TAG, "stored form could not be deleted");
         return ESP_FAIL;
     }
-    s_stored = false;
+    /* s_stored stays true until the form is no longer applied: readers that see
+     * lamp_form_applied() rely on lamp_form_get() not being NULL (halt_live can
+     * wait about a second for the player). */
     if (s_applied) {
         live_light_t l;
         halt_live(&l);
         unapply();
+        s_stored = false;
         restore_live(&l);
+    } else {
+        s_stored = false;
     }
     unlock();
     return ESP_OK;

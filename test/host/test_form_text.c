@@ -49,6 +49,87 @@ static int index_of(const char **list, int n, const char *w)
     return -1;
 }
 
+/* The case's raw bytes: "textHex" (lower-case hex, for bytes JSON cannot carry or that hold
+ * a NUL) when present, else "text". The Swift runner reads the same field; a textHex case
+ * that is not valid UTF-8 cannot become a Swift String and is checked here only. */
+static char *case_text(const cJSON *c, size_t *len)
+{
+    const cJSON *hex = cJSON_GetObjectItemCaseSensitive(c, "textHex");
+    if (!hex) {
+        const char *t = str(c, "text");
+        *len = strlen(t);
+        char *b = malloc(*len + 1);
+        assert(b);
+        memcpy(b, t, *len + 1);
+        return b;
+    }
+    assert(cJSON_IsString(hex));
+    size_t n = strlen(hex->valuestring);
+    assert(n % 2 == 0);
+    char *b = malloc(n / 2 + 1);
+    assert(b);
+    for (size_t i = 0; i < n / 2; i++) {
+        unsigned v;
+        assert(sscanf(hex->valuestring + 2 * i, "%2x", &v) == 1);
+        b[i] = (char)v;
+    }
+    b[n / 2] = 0;
+    *len = n / 2;
+    return b;
+}
+
+/* Independent of form_text.c: true when b[0..n) is well-formed UTF-8. */
+static bool valid_utf8(const unsigned char *b, size_t n)
+{
+    size_t i = 0;
+    while (i < n) {
+        unsigned c = b[i], cp, need;
+        if (c < 0x80) { i++; continue; }
+        if ((c & 0xE0) == 0xC0) { cp = c & 0x1F; need = 1; }
+        else if ((c & 0xF0) == 0xE0) { cp = c & 0x0F; need = 2; }
+        else if ((c & 0xF8) == 0xF0) { cp = c & 0x07; need = 3; }
+        else return false;
+        if (i + need >= n) return false;   /* cut at the end */
+        for (unsigned k = 1; k <= need; k++) {
+            if ((b[i + k] & 0xC0) != 0x80) return false;
+            cp = cp << 6 | (b[i + k] & 0x3F);
+        }
+        static const unsigned min[] = {0, 0x80, 0x800, 0x10000};
+        if (cp < min[need] || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) return false;
+        i += need + 1;
+    }
+    return true;
+}
+
+/* The GET /api/form body form_api.c builds for a stored text: valid UTF-8 JSON that
+ * gives the text, name and note back unchanged. */
+static void check_form_body(const char *id, const char *text, const lamp_form_t *f)
+{
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddBoolToObject(o, "supported", true);
+    cJSON_AddBoolToObject(o, "custom", true);
+    cJSON_AddBoolToObject(o, "applied", true);
+    cJSON_AddStringToObject(o, "name", f->name);
+    cJSON_AddNumberToObject(o, "count", f->count);
+    cJSON_AddStringToObject(o, "text", text);
+    cJSON_AddStringToObject(o, "note", f->note);
+    char *body = cJSON_PrintUnformatted(o);
+    cJSON_Delete(o);
+    assert(body);
+    if (!valid_utf8((const unsigned char *)body, strlen(body))) {
+        printf("FAIL %s: GET /api/form body is not valid UTF-8\n", id);
+        exit(1);
+    }
+    cJSON *back = cJSON_Parse(body);
+    if (!back || strcmp(str(back, "text"), text) || strcmp(str(back, "name"), f->name) ||
+        strcmp(str(back, "note"), f->note)) {
+        printf("FAIL %s: GET /api/form body does not read back\n", id);
+        exit(1);
+    }
+    cJSON_Delete(back);
+    cJSON_free(body);
+}
+
 static void check_form(const char *id, const lamp_form_t *f, const cJSON *want)
 {
     if (strcmp(f->name, str(want, "name")) || strcmp(f->note, str(want, "note")) ||
@@ -83,11 +164,14 @@ int main(void)
     const cJSON *c;
     cJSON_ArrayForEach(c, cases) {
         const char *id = str(c, "id");
-        const char *text = str(c, "text");
+        size_t len = 0;
+        char *text = case_text(c, &len);
         lamp_form_t form;
         int line = -1;
         char err[96] = "";
-        bool ok = form_text_parse(text, strlen(text), &form, &line, err, sizeof err);
+        bool ok = form_text_parse(text, len, &form, &line, err, sizeof err);
+        if (ok) check_form_body(id, text, &form);
+        free(text);
         const cJSON *want = cJSON_GetObjectItemCaseSensitive(c, "form");
         const cJSON *werr = cJSON_GetObjectItemCaseSensitive(c, "error");
         if (want) {
@@ -125,6 +209,31 @@ int main(void)
     char err[96];
     assert(!form_text_parse(big, 2049, &f, &line, err, sizeof err));
     assert(line == 0 && !strcmp(err, "text is longer than 2048 bytes"));
+
+    /* The longest AI text a form can produce, found by a search over all segment sizes and
+     * kinds: a 32-byte name, these 16 rings (1023 LEDs) and a 400-byte note. It must fit
+     * FORM_PROMPT_MAX with its NUL, untruncated. */
+    {
+        static const int rings[16] = {101, 11, 11, 11, 11, 11, 101, 101, 101, 101, 101, 101, 101, 138, 11, 11};
+        static char t[FORM_MAX_TEXT + 1];
+        size_t tl = (size_t)snprintf(t, sizeof t, "name %.32s\n", "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn");
+        for (int i = 0; i < 16; i++) tl += (size_t)snprintf(t + tl, sizeof t - tl, "ring %d\n", rings[i]);
+        tl += (size_t)snprintf(t + tl, sizeof t - tl, "note ");
+        memset(t + tl, 'y', 400);
+        tl += 400;
+        t[tl] = 0;
+        lamp_form_t wf;
+        assert(form_text_parse(t, tl, &wf, &line, err, sizeof err));
+        assert(strlen(wf.name) == FORM_MAX_NAME && strlen(wf.note) == FORM_MAX_NOTE && wf.count == 1023);
+        static char out[FORM_PROMPT_MAX], wide[2 * FORM_PROMPT_MAX];
+        size_t len = form_text_describe(&wf, out, sizeof out);
+        size_t full = form_text_describe(&wf, wide, sizeof wide);
+        if (len != 2882 || full != len || strcmp(out, wide)) {
+            printf("FAIL worst-case AI text: %zu bytes (untruncated %zu), want 2882 of %d\n",
+                   len, full, FORM_PROMPT_MAX);
+            return 1;
+        }
+    }
 
     cJSON_Delete(root);
     free(json);
