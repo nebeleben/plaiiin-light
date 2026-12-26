@@ -295,17 +295,30 @@ static esp_err_t form_prompt_get_handler(httpd_req_t *req)
 
     bool is_wormhole = wormhole_is_wormhole();
 
-    // def holds a generated custom-form text (up to FORM_PROMPT_MAX): heap, not stack.
+    // def holds a generated custom-form text (up to FORM_PROMPT_MAX) and ovr a
+    // stored override (up to 2048 bytes, as the PUT accepts): heap, not stack.
     char *def = calloc(1, FORM_PROMPT_MAX);
-    if (!def) return ESP_FAIL;
-    char ovr[1024] = {0};
+    char *ovr = calloc(1, 2049);
+    char *json = NULL;
+    if (!def || !ovr) goto oom;
     form_prompt_build_default(def, FORM_PROMPT_MAX);
     bool has_override =
-        (config_store_get_str(CONFIG_KEY_FORM_PROMPT, ovr, sizeof(ovr)) == ESP_OK && ovr[0]);
+        (config_store_get_str(CONFIG_KEY_FORM_PROMPT, ovr, 2049) == ESP_OK && ovr[0]);
 
-    size_t cap = 12288;
-    char *json = malloc(cap);
-    if (!json) { free(def); return ESP_FAIL; }
+    // byMode always carries both firmware defaults regardless of override.
+    char strip_desc[1024] = {0}, mirror_desc[1024] = {0};
+    if (is_wormhole) {
+        form_prompt_build_for_mode(0, strip_desc, sizeof(strip_desc));
+        form_prompt_build_for_mode(1, mirror_desc, sizeof(mirror_desc));
+    }
+
+    // Worst case every byte escapes to \u00xx (6 bytes); the effective text is
+    // def or ovr. 256 covers the keys and punctuation.
+    size_t cap = 256 + 6 * (strlen(lamp_form) + strlen(def) + strlen(ovr) +
+                            (has_override ? strlen(ovr) : strlen(def)) +
+                            strlen(strip_desc) + strlen(mirror_desc));
+    json = malloc(cap);
+    if (!json) goto oom;
     json[0] = '\0';
     strcat(json, "{\"form\":\"");
     json_escape_append(lamp_form, json, cap);
@@ -322,10 +335,6 @@ static esp_err_t form_prompt_get_handler(httpd_req_t *req)
     json_escape_append(has_override ? ovr : def, json, cap);
     strcat(json, "\"");
     if (is_wormhole) {
-        // byMode always carries both firmware defaults regardless of override.
-        char strip_desc[1024] = {0}, mirror_desc[1024] = {0};
-        form_prompt_build_for_mode(0, strip_desc, sizeof(strip_desc));
-        form_prompt_build_for_mode(1, mirror_desc, sizeof(mirror_desc));
         strcat(json, ",\"byMode\":{\"strip\":\"");
         json_escape_append(strip_desc, json, cap);
         strcat(json, "\",\"mirror\":\"");
@@ -337,8 +346,15 @@ static esp_err_t form_prompt_get_handler(httpd_req_t *req)
     httpd_resp_set_type(req, "application/json");
     httpd_resp_sendstr(req, json);
     free(json);
+    free(ovr);
     free(def);
     return ESP_OK;
+
+oom:
+    free(json);
+    free(ovr);
+    free(def);
+    return ESP_FAIL;
 }
 
 // PUT /api/form-prompt — body is the raw override text (empty body clears it).
