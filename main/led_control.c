@@ -51,6 +51,10 @@ static int  s_rotation = 0;       // 0 / 90 / 180 / 270
 static int  s_origin   = 0;       // 0 TL, 1 TR, 2 BL, 3 BR
 static bool s_serpentine = true;
 static int  s_serp_axis  = 0;     // 0 horizontal, 1 vertical
+// Segment remap, map[canonical] = wire; NULL = off. Owned by the caller.
+// Swapped only under the render lock, which every pixel write holds.
+static const uint16_t *s_remap = NULL;
+static int s_remap_count = 0;
 
 #define LED_CHANNEL_MA_AT_255  20  // WS2812 per-channel peak at 255
 
@@ -201,6 +205,12 @@ static void apa102_set_pixel(int idx, uint8_t r, uint8_t g, uint8_t b, uint8_t e
 /** Write pixel to whichever backend is active. */
 static inline void backend_set_pixel(int idx, uint8_t r, uint8_t g, uint8_t b, uint8_t effective)
 {
+    if (s_remap) {
+        // Canonical in, wire out; an index the table cannot place is dropped.
+        if ((unsigned)idx >= (unsigned)s_remap_count) return;
+        idx = s_remap[idx];
+        if (idx >= s_led_count) return;
+    }
     if (s_backend == LED_BACKEND_APA102) {
         apa102_set_pixel(idx, r, g, b, effective);
     } else if (s_rgbw) {
@@ -899,8 +909,8 @@ void led_control_set_physical_grid(int w, int h)
     s_phys_h = h;
 }
 
-int led_control_get_physical_w(void) { return s_phys_w; }
-int led_control_get_physical_h(void) { return s_phys_h; }
+int led_control_get_physical_w(void) { return s_remap ? s_led_count : s_phys_w; }
+int led_control_get_physical_h(void) { return s_remap ? 1 : s_phys_h; }
 
 void led_control_set_pixel_group(int w, int h)
 {
@@ -918,12 +928,14 @@ int led_control_get_pixel_group_h(void) { return s_px_group_h; }
 
 int led_control_get_logical_w(void)
 {
+    if (s_remap) return s_led_count;
     if (s_phys_w <= 0) return s_led_count;
     return s_phys_w / (s_px_group_w > 0 ? s_px_group_w : 1);
 }
 
 int led_control_get_logical_h(void)
 {
+    if (s_remap) return 1;
     if (s_phys_h <= 0) return 1;
     return s_phys_h / (s_px_group_h > 0 ? s_px_group_h : 1);
 }
@@ -931,6 +943,8 @@ int led_control_get_logical_h(void)
 esp_err_t led_control_set_logical(const led_color_t *colors, int logical_w, int logical_h)
 {
     if (!colors || logical_w <= 0 || logical_h <= 0) return ESP_ERR_INVALID_ARG;
+    // A remapped lamp is a flat canonical strip: backend_set_pixel places it.
+    if (s_remap) return led_control_set_all_transient(colors, logical_w * logical_h);
     int gw = s_px_group_w > 0 ? s_px_group_w : 1;
     int gh = s_px_group_h > 0 ? s_px_group_h : 1;
     int phys_w = s_phys_w > 0 ? s_phys_w : (logical_w * gw);
@@ -983,6 +997,26 @@ esp_err_t led_control_set_logical(const led_color_t *colors, int logical_w, int 
     esp_err_t err = led_control_set_all_transient(frame, total);
     free(frame);
     return err;
+}
+
+void led_control_set_remap(const uint16_t *map, int count)
+{
+    bool on = map != NULL && count > 0 && count == s_led_count;
+    render_lock();
+    s_remap = on ? map : NULL;
+    s_remap_count = on ? count : 0;
+    // Repaint the held frame through the new table in the same lock, so no
+    // frame is painted half with the old table and half with the new one.
+    if (s_has_frame_buffer && s_power_on && backend_ready()) {
+        apply_frame_buffer();
+    }
+    render_unlock();
+    ESP_LOGI(TAG, "Remap %s (%d LEDs)", on ? "on" : "off", on ? count : s_led_count);
+}
+
+bool led_control_has_remap(void)
+{
+    return s_remap != NULL;
 }
 
 void led_control_set_orientation(int rotation, int origin, bool serpentine, int serp_axis)

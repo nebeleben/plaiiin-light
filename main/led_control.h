@@ -89,6 +89,14 @@ int  led_control_get_logical_h(void);
  *  Expects logical_w * logical_h pixels. */
 esp_err_t led_control_set_logical(const led_color_t *colors, int logical_w, int logical_h);
 
+/** Segment remap. map[canonical] = wire, `count` entries, owned by the caller and kept
+ *  alive and unchanged while set. NULL switches it off. While set: every pixel write
+ *  goes through it, the logical and the physical grid read count x 1, and pixel
+ *  grouping and orientation are not applied. Repaints the current frame.
+ *  A `count` other than the LED count also switches it off. */
+void led_control_set_remap(const uint16_t *map, int count);
+bool led_control_has_remap(void);
+
 /** Panel orientation knobs — applied in led_control_set_logical().
  *  rotation: 0/90/180/270 — visual rotation of the source image.
  *  origin:   0=TL, 1=TR, 2=BL, 3=BR — corner where the physical chain begins.
