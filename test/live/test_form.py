@@ -5,7 +5,8 @@ the strip tests skip and the "needs the strip firmware" test runs instead.
 
 Set FORM_COUNT=1 to also run the tests that change the lamp's LED count: they
 restart the lamp four times and put the count back at the end. The lamp needs
-at least 150 LEDs for the forms used here (ring 24 + matrix 8x8 + strips).
+at least 150 LEDs for the forms used here (ring 24 + matrix 8x8 + strips), 160
+for the count tests. A lamp whose stored form is not applied is left alone.
 
 What these tests cannot see is the light itself. By eye, with FORM_A stored:
 `segments` shows each segment in its own colour with its first LED white, and
@@ -22,6 +23,7 @@ import websocket
 from conftest import TIMEOUT
 
 MIN_LEDS = 150
+MIN_LEDS_COUNT = 160      # form_b of 11 fewer still needs its last strip
 COUNT_TESTS = os.environ.get("FORM_COUNT") == "1"
 
 
@@ -66,24 +68,36 @@ def health(lamp):
 
 
 def settle(lamp):
-    """boot_guard: never two quick restarts."""
-    while health(lamp)["uptime"] < 15:
+    """boot_guard: never two quick restarts. Returns the uptime, for wait_back."""
+    while True:
+        up = health(lamp)["uptime"]
+        if up >= 15:
+            return up
         time.sleep(1)
 
 
-def wait_back(lamp):
-    """Waits for a lamp that is restarting; returns its health."""
-    time.sleep(4)
-    end = time.time() + 60
+def wait_back(lamp, before):
+    """Waits for the restart after a request sent at uptime `before` (from
+    settle); returns the health of the restarted lamp."""
+    end = time.time() + 90
     while time.time() < end:
         try:
             h = health(lamp)
-            if h["uptime"] < 60:
+            if h["uptime"] < before:
                 return h
         except (requests.RequestException, ValueError):
             pass
         time.sleep(1)
-    raise AssertionError("the lamp did not come back")
+    raise AssertionError("the lamp did not restart and come back")
+
+
+def set_count_on_config_page(lamp, n):
+    """The config page's own post; the lamp restarts two seconds later."""
+    up = settle(lamp)
+    r = requests.post(lamp.base + "/config", data={"led_count": str(n)}, timeout=TIMEOUT,
+                      headers={"Authorization": f"Bearer {lamp.admin_token}"})
+    assert r.status_code == 200, r.text
+    return wait_back(lamp, up)
 
 
 def put_form(lamp, text, set_count=None):
@@ -106,7 +120,10 @@ def ai_key(lamp, perms):
 
 
 def test_other_builds_refuse_a_form(lamp):
-    f = form(lamp)
+    r = lamp.get("/api/form")
+    if r.status_code == 404:
+        pytest.skip("the lamp's firmware knows no forms")
+    f = r.json()
     if f["supported"]:
         pytest.skip("the lamp runs the strip build")
     assert f["custom"] is False and f["applied"] is False, f
@@ -124,47 +141,73 @@ def test_other_builds_refuse_a_form(lamp):
 # ---------- the strip build ---------------------------------------------------
 
 
+def _restore(lamp, n, f, state, playing, had_segments):
+    """Puts the LED count, the form and the light back. Every step runs even
+    when an earlier one fails; returns what went wrong."""
+    problems = []
+
+    def step(what, call):
+        try:
+            r = call()
+            if r is not None and r.status_code != 200:
+                problems.append(f"{what}: {r.status_code} {r.text[:80]}")
+        except Exception as e:   # noqa: BLE001 - the next step must still run
+            problems.append(f"{what}: {e!r}")
+
+    end = time.time() + 90      # a test may have failed while the lamp restarts
+    while time.time() < end:
+        try:
+            health(lamp)
+            break
+        except (requests.RequestException, ValueError):
+            time.sleep(1)
+
+    def count_back():
+        if info(lamp)["ledCount"] != n:
+            set_count_on_config_page(lamp, n)
+        assert info(lamp)["ledCount"] == n
+
+    step("LED count", count_back)
+    if f["custom"]:
+        step("form", lambda: put_form(lamp, f["text"]))
+    else:
+        step("form", lambda: lamp.delete("/api/form"))
+    step("mode", lambda: lamp.post("/api/mode", json={"mode": state["mode"]}))
+    if playing:
+        step("effect", lambda: lamp.post("/api/play", json={"file": playing}))
+
+    def segments_gone():
+        if not had_segments and "segments" in lamp.get("/api/js").json()["scripts"]:
+            return lamp.delete("/api/js/segments")
+
+    step("segments effect", segments_gone)
+    step("colour", lambda: lamp.post("/api/color", json={"color": state["color"]}))
+    step("brightness", lambda: lamp.post("/api/brightness",
+                                         json={"brightness": state["brightness"]}))
+    step("power", lambda: lamp.post("/api/power", json={"on": state["on"]}))
+    return problems
+
+
 @pytest.fixture(scope="module")
 def count(lamp):
-    """The lamp's LED count; skips on a lamp that takes no form."""
-    f = form(lamp)
+    """The lamp's LED count. Skips on a lamp these tests should not touch, and
+    puts the count, the form and the light back at the end."""
+    r = lamp.get("/api/form")
+    if r.status_code == 404:
+        pytest.skip("the lamp's firmware knows no forms")
+    f = r.json()
     if not f["supported"]:
         pytest.skip("forms need a lamp running the strip build")
+    if f["custom"] and not f["applied"]:
+        pytest.skip("the lamp's stored form is not applied; these tests would replace it")
     n = info(lamp)["ledCount"]
     if n < MIN_LEDS:
         pytest.skip(f"the forms used here need {MIN_LEDS} LEDs, the lamp has {n}")
-    return n
-
-
-@pytest.fixture(scope="module", autouse=True)
-def as_found(lamp):
-    """Puts the LED count, the form and the light back at the end."""
-    f = form(lamp)
-    if not f["supported"]:
-        yield
-        return
-    n = info(lamp)["ledCount"]
     state = lamp.get("/api/state").json()
-    playing = lamp.get("/api/js").json().get("playing")
-    had_segments = "segments" in lamp.get("/api/js").json()["scripts"]
-    yield
-    if info(lamp)["ledCount"] != n:
-        settle(lamp)
-        requests.post(lamp.base + "/config", data={"led_count": str(n)}, timeout=TIMEOUT,
-                      headers={"Authorization": f"Bearer {lamp.admin_token}"})
-        wait_back(lamp)
-    if f["custom"]:
-        put_form(lamp, f["text"])
-    else:
-        lamp.delete("/api/form")
-    if not had_segments:
-        lamp.delete("/api/js/segments")
-    lamp.post("/api/mode", json={"mode": state["mode"]})
-    if playing:
-        lamp.post("/api/play", json={"file": playing})
-    lamp.post("/api/color", json={"color": state["color"]})
-    lamp.post("/api/brightness", json={"brightness": state["brightness"]})
-    lamp.post("/api/power", json={"on": state["on"]})
+    js = lamp.get("/api/js").json()
+    yield n
+    problems = _restore(lamp, n, f, state, js.get("playing"), "segments" in js["scripts"])
+    assert not problems, f"the lamp was not left as found: {problems}"
 
 
 def test_a_lamp_without_a_form_is_one_strip(lamp, count):
@@ -199,8 +242,9 @@ def test_a_form_of_the_same_count_applies_at_once(lamp, count):
     assert p["effective"].startswith("PHYSICAL FORM: Live A (custom form, 3 segments, "), p
     assert "segments" in lamp.get("/api/js").json()["scripts"]
 
+    time.sleep(1.5)
     after = health(lamp)
-    assert after["uptime"] >= before["uptime"] and after["resetReason"] == before["resetReason"]
+    assert after["uptime"] > before["uptime"] and after["resetReason"] == before["resetReason"]
 
 
 @pytest.mark.parametrize("text,line,message", [
@@ -315,6 +359,8 @@ def test_an_ai_key_reads_a_form_but_never_stores_one(lamp, count):
 def count_change(count):
     if not COUNT_TESTS:
         pytest.skip("set FORM_COUNT=1 to run (changes the LED count, restarts the lamp)")
+    if count < MIN_LEDS_COUNT:
+        pytest.skip(f"the count tests need {MIN_LEDS_COUNT} LEDs, the lamp has {count}")
     return count
 
 
@@ -323,8 +369,11 @@ def test_another_total_needs_the_agreed_count(lamp, count_change):
     small = count - 11
     assert put_form(lamp, form_a(count)).status_code == 200
     stored = form(lamp)
-    # A drawing of the old size: after the count change it must not be shown scrambled.
+    # A drawing of the old size, and the lamp set to show its drawing: after the
+    # count change the lamp must not offer or show it (it would be scrambled).
     assert raw(lamp, "POST", "/api/frame", bytes([0, 0, 255]) * count).status_code == 200
+    assert lamp.post("/api/mode", json={"mode": "frame"}).status_code == 200
+    assert lamp.get("/api/frame").status_code == 200
 
     for agreed in (None, small + 1, count):
         r = put_form(lamp, form_b(small), set_count=agreed)
@@ -332,41 +381,36 @@ def test_another_total_needs_the_agreed_count(lamp, count_change):
         assert r.json() == {"error": "count", "current": count, "new": small}
         assert form(lamp) == stored
 
-    settle(lamp)
+    up = settle(lamp)
     r = put_form(lamp, form_b(small), set_count=small)
     assert r.status_code == 200, r.text
     assert r.json()["restart"] is True
-    h = wait_back(lamp)
+    h = wait_back(lamp, up)
     assert h["resetReason"] == "sw" and h["safeBoot"] is False, h
     i = info(lamp)
     assert i["ledCount"] == small and i["logicalW"] == small and i["logicalH"] == 1, i
     assert i["customForm"] is True and i["formName"] == "Live B"
     f = form(lamp)
     assert f["applied"] is True and f["count"] == small and f["name"] == "Live B", f
-    assert lamp.get("/api/state").status_code == 200
+    assert lamp.get("/api/frame").status_code == 404      # the old drawing is not offered
+    assert lamp.get("/api/state").json()["mode"] == "frame"
 
-    settle(lamp)
+    up = settle(lamp)
     r = put_form(lamp, form_a(count), set_count=count)
     assert r.status_code == 200 and r.json()["restart"] is True, r.text
-    h = wait_back(lamp)
+    h = wait_back(lamp, up)
     assert h["resetReason"] == "sw" and h["safeBoot"] is False, h
     assert info(lamp)["ledCount"] == count
     f = form(lamp)
     assert f["applied"] is True and f["name"] == "Live A" and f["count"] == count, f
+    assert lamp.get("/api/frame").status_code == 200      # its size fits again
 
 
 def test_a_count_set_on_the_config_page_parks_the_form(lamp, count_change):
     count = count_change
     assert put_form(lamp, form_a(count)).status_code == 200
 
-    def set_count(n):
-        settle(lamp)
-        r = requests.post(lamp.base + "/config", data={"led_count": str(n)}, timeout=TIMEOUT,
-                          headers={"Authorization": f"Bearer {lamp.admin_token}"})
-        assert r.status_code == 200, r.text
-        return wait_back(lamp)
-
-    h = set_count(count - 1)
+    h = set_count_on_config_page(lamp, count - 1)
     assert h["safeBoot"] is False, h
     f = form(lamp)
     assert f["custom"] is True and f["applied"] is False, f
@@ -374,7 +418,7 @@ def test_a_count_set_on_the_config_page_parks_the_form(lamp, count_change):
     i = info(lamp)
     assert i["ledCount"] == count - 1 and i["customForm"] is False, i
 
-    h = set_count(count)
+    h = set_count_on_config_page(lamp, count)
     assert h["safeBoot"] is False, h
     f = form(lamp)
     assert f["custom"] is True and f["applied"] is True and f["name"] == "Live A", f
