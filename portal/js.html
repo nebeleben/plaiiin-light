@@ -535,6 +535,15 @@ fetch('/api').then(function(r){return r.json()}).then(function(d){
   buildPreviewGrid(w,h);
 }).catch(function(){});
 
+// The lamp's own segments (custom form applied): the preview gets them so the
+// emulator's seg/kind/sx/sy match the lamp. Any failure leaves it undefined.
+var formSegments;
+fetch('/api/form?_='+Date.now()).then(function(r){if(!r.ok)throw 0;return r.json()}).then(function(f){
+  if(f&&f.applied===true&&f.segments&&f.segments.length){
+    formSegments=f.segments.map(function(s){return {kind:s.kind,w:s.w,h:s.h,first:s.first};});
+  }
+}).catch(function(){});
+
 function stopPreview(){
   if(previewTimer){clearTimeout(previewTimer);previewTimer=null;}
   previewRunner=null;
@@ -563,7 +572,8 @@ function renderPreviewFrame(){
     flat=previewRunner.render({
       w:previewW,h:previewH,frame:previewFrame,time:previewFrame*(1000/rate),
       base:{r:baseColor[0],g:baseColor[1],b:baseColor[2]},
-      params:paramsValues
+      params:paramsValues,
+      segments:formSegments
     });
   }
   catch(e){stopPreview();showMsg('Preview error: '+e.message,false);return;}

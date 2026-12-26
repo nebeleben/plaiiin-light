@@ -317,6 +317,15 @@ function parseResponse(text){
 
 // Re-render the 300-frame preview buffer from the current generator + tune
 // values. Called once on generate and again (debounced) on every tune change.
+// The lamp's own segments (custom form applied): the preview gets them so the
+// emulator's seg/kind/sx/sy match the lamp. Any failure leaves it undefined.
+var formSegments;
+fetch('/api/form?_='+Date.now()).then(function(r){if(!r.ok)throw 0;return r.json()}).then(function(f){
+  if(f&&f.applied===true&&f.segments&&f.segments.length){
+    formSegments=f.segments.map(function(s){return {kind:s.kind,w:s.w,h:s.h,first:s.first};});
+  }
+}).catch(function(){});
+
 function bakeFrames(){
   if(!composeRunner)return;
   var total=isMatrix?gridW*gridH:ledCount;
@@ -325,7 +334,7 @@ function bakeFrames(){
   var bc={r:baseColor[0],g:baseColor[1],b:baseColor[2]};
   frames=[];
   for(var f=0;f<300;f++){
-    var flat=composeRunner.render({w:rw,h:rh,frame:f,time:f*dt,base:bc,params:composeParams});
+    var flat=composeRunner.render({w:rw,h:rh,frame:f,time:f*dt,base:bc,params:composeParams,segments:formSegments});
     frames.push(flatToImg(flat,total));
   }
 }
