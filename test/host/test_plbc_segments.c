@@ -19,7 +19,7 @@ static void run(const char *body, int w, int h, const plbc_segment_t *segs, int 
 {
     static plbc_program_t prog;
     static plbc_runtime_t rt;
-    char src[512], err[128] = "";
+    char src[2048], err[128] = "";
     snprintf(src, sizeof src, "%s", body);
     if (plbc_compile(src, strlen(src), &prog, err, sizeof err) != ESP_OK) {
         printf("compile failed: %s\n  %s\n", err, body); exit(1);
@@ -102,6 +102,21 @@ int main(int argc, char **argv)
     expect("own let sx",    SH("let sx = 7; emit(sx, 0, 0);"), 148, 1, T, 3, 53, 7, 0, 0);
     expect("own @state seg", "// @state seg: 9\n" SH("emit(seg, 0, 0);"), 148, 1, T, 3, 53, 9, 0, 0);
     expect("let x keeps order", SH("let x = 1; emit(x, 0, 0);"), 30, 1, NULL, 0, 5, 5, 0, 0);
+
+    // The wiring-check effect shipped with the strip firmware, at time 0.
+    {
+        static char eff[4096];
+        FILE *fp = fopen("../../portal/segments.js", "rb");
+        if (!fp) { puts("FAIL: cannot open ../../portal/segments.js"); return 1; }
+        size_t n = fread(eff, 1, sizeof eff - 1, fp);
+        fclose(fp);
+        eff[n] = 0;
+        expect("segments p0",   eff, 148, 1, T, 3, 0,   255, 255, 255);
+        expect("segments p5",   eff, 148, 1, T, 3, 5,   200, 0, 0);
+        expect("segments p24",  eff, 148, 1, T, 3, 24,  255, 255, 255);
+        expect("segments p30",  eff, 148, 1, T, 3, 30,  0, 200, 0);
+        expect("segments p100", eff, 148, 1, T, 3, 100, 0, 0, 200);
+    }
 
     if (fails) return 1;
     puts("test_plbc_segments: ok");

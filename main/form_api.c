@@ -237,7 +237,7 @@ static esp_err_t form_put_handler(httpd_req_t *req)
         if (o) {
             cJSON_AddStringToObject(o, "status", "ok");
             cJSON_AddBoolToObject(o, "restart", restart);
-            cJSON_AddBoolToObject(o, "segmentsEffect", false);   /* Task 8 fills this in */
+            cJSON_AddBoolToObject(o, "segmentsEffect", lamp_form_segments_effect_present());
         }
         ret = send_json(req, "200 OK", o);
         if (restart) {

@@ -111,8 +111,10 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
 # the storage are not linked elsewhere; lamp_form_none.c answers lamp_form.h.
 if(LAMPOS_FORM STREQUAL "strip")
     set(LAMPOS_FORM_SRCS "form_text.c" "form_map.c" "lamp_form.c")
+    set(LAMPOS_FORM_TXT "../portal/segments.js")   # the wiring-check effect, strip build only
 else()
     set(LAMPOS_FORM_SRCS "lamp_form_none.c")
+    set(LAMPOS_FORM_TXT "")
 endif()
 
 idf_component_register(
@@ -197,6 +199,7 @@ idf_component_register(
         ${LAMPOS_PORTAL_GZ}
     EMBED_TXTFILES
         "../portal/noop.js"
+        ${LAMPOS_FORM_TXT}
 )
 
 # Bake the form name into the firmware as a compile-time constant so the OTA

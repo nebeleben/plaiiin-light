@@ -6,6 +6,7 @@ void lamp_form_boot(void) {}
 bool lamp_form_supported(void) { return false; }
 bool lamp_form_stored(void) { return false; }
 bool lamp_form_applied(void) { return false; }
+bool lamp_form_segments_effect_present(void) { return false; }
 const lamp_form_t *lamp_form_get(void) { return NULL; }
 
 size_t lamp_form_text(char *out, size_t max)

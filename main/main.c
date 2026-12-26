@@ -26,6 +26,7 @@
 #include "keys.h"
 #include "wormhole.h"
 #include "lamp_form.h"
+#include "embedded_scripts.h"
 #include "swarm_radio.h"
 #include "swarm.h"
 #include "device_id.h"
@@ -173,55 +174,53 @@ static void wifi_connect_watch_task(void *arg)
  * `profile-burn.sh --full` alongside the form-specific effects. Devices
  * that have never been --full-burned will therefore only have `noop` on
  * SPIFFS, and AP-mode's ap_js="breath" will hit the 3-LED fallback. */
+esp_err_t install_embedded_script(const char *name, const uint8_t *start, const uint8_t *end)
+{
+    if (js_storage_exists(name)) return ESP_OK;
+    size_t src_len = end - start;
+    /* EMBED_TXTFILES appends a NUL terminator — drop it so the stored
+     * .js is clean source and the compiler doesn't see a stray '\0'. */
+    while (src_len > 0 && start[src_len - 1] == 0) src_len--;
+    esp_err_t werr = js_storage_write(name, (const char *)start, src_len);
+    if (werr != ESP_OK) {
+        ESP_LOGW(TAG, "Could not install %s.js: %s", name, esp_err_to_name(werr));
+        return werr;
+    }
+    plbc_program_t *prog = (plbc_program_t *)calloc(1, sizeof(*prog));
+    if (!prog) {
+        ESP_LOGW(TAG, "OOM seeding %s.bc", name);
+        return ESP_ERR_NO_MEM;
+    }
+    char cerr[128] = {0};
+    if (plbc_compile((const char *)start, src_len, prog, cerr, sizeof(cerr)) != ESP_OK) {
+        ESP_LOGW(TAG, "compile %s.js: %s", name, cerr);
+        free(prog);
+        return ESP_FAIL;
+    }
+    /* Heap allocation — main_task stack is 3.5 KB (and the HTTP task's is
+     * small too), this buffer is up to 8 KB. */
+    uint8_t *bc = (uint8_t *)malloc(8192);
+    if (!bc) { free(prog); ESP_LOGW(TAG, "OOM bc buf"); return ESP_ERR_NO_MEM; }
+    int n = plbc_serialize(prog, bc, 8192);
+    free(prog);
+    if (n <= 0) {
+        free(bc);
+        ESP_LOGW(TAG, "serialize %s.bc failed", name);
+        return ESP_FAIL;
+    }
+    esp_err_t berr = js_storage_write_bc(name, bc, (size_t)n);
+    if (berr == ESP_OK) {
+        ESP_LOGI(TAG, "Installed default %s.js + .bc (%d B)", name, n);
+    }
+    free(bc);
+    return berr;
+}
+
 static void install_default_scripts(void)
 {
     extern const uint8_t noop_js_start[]         asm("_binary_noop_js_start");
     extern const uint8_t noop_js_end[]           asm("_binary_noop_js_end");
-    struct { const char *name; const uint8_t *start; const uint8_t *end; } defaults[] = {
-        { "noop",         noop_js_start,         noop_js_end },
-    };
-    for (size_t i = 0; i < sizeof(defaults) / sizeof(defaults[0]); i++) {
-        if (js_storage_exists(defaults[i].name)) continue;
-        size_t src_len = defaults[i].end - defaults[i].start;
-        /* EMBED_TXTFILES appends a NUL terminator — drop it so the stored
-         * .js is clean source and the compiler doesn't see a stray '\0'. */
-        while (src_len > 0 && defaults[i].start[src_len - 1] == 0) src_len--;
-        esp_err_t werr = js_storage_write(defaults[i].name,
-                                          (const char *)defaults[i].start,
-                                          src_len);
-        if (werr != ESP_OK) {
-            ESP_LOGW(TAG, "Could not install %s.js: %s", defaults[i].name,
-                     esp_err_to_name(werr));
-            continue;
-        }
-        plbc_program_t *prog = (plbc_program_t *)calloc(1, sizeof(*prog));
-        if (!prog) {
-            ESP_LOGW(TAG, "OOM seeding %s.bc", defaults[i].name);
-            continue;
-        }
-        char cerr[128] = {0};
-        if (plbc_compile((const char *)defaults[i].start, src_len, prog,
-                         cerr, sizeof(cerr)) != ESP_OK) {
-            ESP_LOGW(TAG, "compile %s.js: %s", defaults[i].name, cerr);
-            free(prog);
-            continue;
-        }
-        /* Heap allocation — main_task stack is 3.5 KB, this buffer is up to
-         * 8 KB. Stack-allocating it would crash on first boot. */
-        uint8_t *bc = (uint8_t *)malloc(8192);
-        if (!bc) { free(prog); ESP_LOGW(TAG, "OOM bc buf"); continue; }
-        int n = plbc_serialize(prog, bc, 8192);
-        free(prog);
-        if (n <= 0) {
-            free(bc);
-            ESP_LOGW(TAG, "serialize %s.bc failed", defaults[i].name);
-            continue;
-        }
-        if (js_storage_write_bc(defaults[i].name, bc, (size_t)n) == ESP_OK) {
-            ESP_LOGI(TAG, "Installed default %s.js + .bc (%d B)", defaults[i].name, n);
-        }
-        free(bc);
-    }
+    install_embedded_script("noop", noop_js_start, noop_js_end);
 }
 
 void app_main(void)

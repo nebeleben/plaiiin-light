@@ -47,6 +47,11 @@ typedef enum {
 lamp_form_result_t lamp_form_store(const char *text, size_t len, int agreed_count,
                                    int *err_line, char *err, size_t err_size);
 
+/* True when a script named "segments" is on the storage. A successful
+ * lamp_form_store installs the embedded wiring-check effect under that name
+ * unless a script of that name exists. Always false off the strip build. */
+bool lamp_form_segments_effect_present(void);
+
 /* Deletes the stored form; the lamp is a plain strip at once. ESP_FAIL: the
  * file could not be deleted, nothing changed. */
 esp_err_t lamp_form_remove(void);

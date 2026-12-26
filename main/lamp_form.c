@@ -8,6 +8,7 @@
 #include "frame_store.h"
 #include "js_api.h"
 #include "js_storage.h"
+#include "embedded_scripts.h"
 #include "led_control.h"
 #include "light_api.h"
 
@@ -269,6 +270,19 @@ static lamp_form_result_t store_for_restart(const char *text, size_t len, int co
     return LAMP_FORM_OK_RESTART;
 }
 
+bool lamp_form_segments_effect_present(void) { return js_storage_exists("segments"); }
+
+/* The wiring-check effect, so a new form can be tried at once. An existing
+ * script of that name is left alone; a failure only costs the effect. */
+static void install_segments_effect(void)
+{
+    extern const uint8_t segments_js_start[] asm("_binary_segments_js_start");
+    extern const uint8_t segments_js_end[]   asm("_binary_segments_js_end");
+    if (js_storage_exists("segments")) return;
+    esp_err_t e = install_embedded_script("segments", segments_js_start, segments_js_end);
+    if (e != ESP_OK) ESP_LOGW(TAG, "segments effect not installed: %s", esp_err_to_name(e));
+}
+
 lamp_form_result_t lamp_form_store(const char *text, size_t len, int agreed_count,
                                    int *err_line, char *err, size_t err_size)
 {
@@ -319,6 +333,7 @@ lamp_form_result_t lamp_form_store(const char *text, size_t len, int agreed_coun
         break;
     }
     unlock();
+    if (r == LAMP_FORM_OK || r == LAMP_FORM_OK_RESTART) install_segments_effect();
     return r;
 }
 
