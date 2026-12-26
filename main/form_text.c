@@ -1,0 +1,217 @@
+#include "form_text.h"
+
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct {
+    const char *p;
+    size_t n;
+} span_t;
+
+static const char *const k_corners[] = {"top-left", "top-right", "bottom-left", "bottom-right"};
+
+const char *form_kind_word(uint8_t kind)
+{
+    switch (kind) {
+    case FORM_KIND_RING:   return "ring";
+    case FORM_KIND_MATRIX: return "matrix";
+    default:               return "strip";
+    }
+}
+
+static bool is_blank(char c) { return c == ' ' || c == '\t'; }
+
+static span_t trim(span_t s)
+{
+    while (s.n && is_blank(s.p[0])) { s.p++; s.n--; }
+    while (s.n && is_blank(s.p[s.n - 1])) s.n--;
+    return s;
+}
+
+/* The next word of *rest; *rest moves past it. n == 0 at the end. */
+static span_t next_word(span_t *rest)
+{
+    while (rest->n && is_blank(rest->p[0])) { rest->p++; rest->n--; }
+    span_t w = {rest->p, 0};
+    while (w.n < rest->n && !is_blank(rest->p[w.n])) w.n++;
+    rest->p += w.n;
+    rest->n -= w.n;
+    return w;
+}
+
+static bool word_is(span_t w, const char *lit)
+{
+    return w.n == strlen(lit) && !memcmp(w.p, lit, w.n);
+}
+
+/* All digits, at least one; the value saturates well above any limit. false: not a number. */
+static bool parse_num(span_t w, long *v)
+{
+    if (!w.n) return false;
+    long x = 0;
+    for (size_t i = 0; i < w.n; i++) {
+        if (w.p[i] < '0' || w.p[i] > '9') return false;
+        if (x < 1000000) x = x * 10 + (w.p[i] - '0');
+    }
+    *v = x;
+    return true;
+}
+
+static void fail(int *err_line, char *err, size_t err_size, int line, const char *fmt, span_t w)
+{
+    *err_line = line;
+    if (err_size) snprintf(err, err_size, fmt, (int)w.n, w.p);
+}
+
+bool form_text_parse(const char *text, size_t len, lamp_form_t *out,
+                     int *err_line, char *err, size_t err_size)
+{
+    int dummy;
+    if (!err_line) err_line = &dummy;
+#define FAIL(line, ...) \
+    do { *err_line = (line); if (err_size) snprintf(err, err_size, __VA_ARGS__); return false; } while (0)
+#define FAILW(line, fmt, w) do { fail(err_line, err, err_size, (line), (fmt), (w)); return false; } while (0)
+
+    if (len > FORM_MAX_TEXT) FAIL(0, "text is longer than %d bytes", FORM_MAX_TEXT);
+    memset(out, 0, sizeof *out);
+    bool have_name = false;
+    size_t note_len = 0;
+
+    size_t pos = 0;
+    int line_no = 0;
+    while (pos < len) {
+        line_no++;
+        size_t e = pos;
+        while (e < len && text[e] != '\n') e++;
+        span_t line = {text + pos, e - pos};
+        pos = e + 1;
+        if (line.n && line.p[line.n - 1] == '\r') line.n--;
+        line = trim(line);
+        if (!line.n || line.p[0] == '#') continue;
+
+        span_t rest = line;
+        span_t kw = next_word(&rest);
+        span_t arg = trim(rest);   /* name and note: the rest of the line */
+
+        if (word_is(kw, "name")) {
+            if (!arg.n) FAIL(line_no, "name needs a text");
+            if (arg.n > FORM_MAX_NAME) FAIL(line_no, "name is longer than %d bytes", FORM_MAX_NAME);
+            if (have_name) FAIL(line_no, "name given twice");
+            memcpy(out->name, arg.p, arg.n);
+            out->name[arg.n] = 0;
+            have_name = true;
+        } else if (word_is(kw, "note")) {
+            if (!arg.n) continue;
+            size_t add = arg.n + (note_len ? 1 : 0);
+            if (note_len + add > FORM_MAX_NOTE) FAIL(line_no, "note is longer than %d bytes", FORM_MAX_NOTE);
+            if (note_len) out->note[note_len++] = ' ';
+            memcpy(out->note + note_len, arg.p, arg.n);
+            note_len += arg.n;
+            out->note[note_len] = 0;
+        } else if (word_is(kw, "strip") || word_is(kw, "ring") || word_is(kw, "matrix")) {
+            uint8_t kind = word_is(kw, "strip") ? FORM_KIND_STRIP
+                         : word_is(kw, "ring")  ? FORM_KIND_RING : FORM_KIND_MATRIX;
+            if (out->n_segments >= FORM_MAX_SEGMENTS) FAIL(line_no, "more than %d segments", FORM_MAX_SEGMENTS);
+            span_t size = next_word(&rest);
+            if (!size.n) FAILW(line_no, "%.*s needs a size", kw);
+            form_segment_t *s = &out->segments[out->n_segments];
+            long w = 0, h = 1;
+            if (kind == FORM_KIND_MATRIX) {
+                size_t x = 0;
+                while (x < size.n && size.p[x] != 'x') x++;
+                span_t ws = {size.p, x};
+                span_t hs = {size.p + (x < size.n ? x + 1 : x), x < size.n ? size.n - x - 1 : 0};
+                if (x >= size.n || !parse_num(ws, &w) || !parse_num(hs, &h)) FAILW(line_no, "bad size '%.*s'", size);
+                if (w < 1 || h < 1 || w > FORM_MAX_SIDE || h > FORM_MAX_SIDE)
+                    FAIL(line_no, "matrix side must be 1 to %d", FORM_MAX_SIDE);
+            } else if (!parse_num(size, &w) || w < 1) {
+                FAILW(line_no, "bad size '%.*s'", size);
+            }
+            s->kind = kind;
+            s->w = (uint16_t)(w > 65535 ? 65535 : w);
+            s->h = (uint16_t)h;
+            for (span_t o = next_word(&rest); o.n; o = next_word(&rest)) {
+                if (kind != FORM_KIND_MATRIX && word_is(o, "reversed")) {
+                    s->reversed = true;
+                } else if (kind == FORM_KIND_RING && word_is(o, "top")) {
+                    long k;
+                    span_t v = next_word(&rest);
+                    if (!parse_num(v, &k) || k >= w) FAIL(line_no, "top needs a number below %ld", w);
+                    s->top = (uint16_t)k;
+                } else if (kind == FORM_KIND_MATRIX && word_is(o, "start")) {
+                    span_t v = next_word(&rest);
+                    int c = -1;
+                    for (int i = 0; i < 4; i++)
+                        if (word_is(v, k_corners[i])) c = i;
+                    if (c < 0) FAIL(line_no, "start needs top-left, top-right, bottom-left or bottom-right");
+                    s->corner = (uint8_t)c;
+                } else if (kind == FORM_KIND_MATRIX && word_is(o, "zigzag")) {
+                    s->zigzag = true;
+                } else if (kind == FORM_KIND_MATRIX && word_is(o, "columns")) {
+                    s->columns = true;
+                } else {
+                    FAILW(line_no, "unknown option '%.*s'", o);
+                }
+            }
+            long total = (long)out->count + w * h;
+            if (total > FORM_MAX_LEDS) FAIL(line_no, "more than %d LEDs", FORM_MAX_LEDS);
+            s->first = (uint16_t)out->count;
+            out->count = (int)total;
+            out->n_segments++;
+        } else {
+            FAILW(line_no, "unknown keyword '%.*s'", kw);
+        }
+    }
+    if (!have_name) FAIL(0, "no name");
+    if (!out->n_segments) FAIL(0, "no segment");
+    return true;
+#undef FAIL
+#undef FAILW
+}
+
+/* snprintf that appends at *len and never writes past max. */
+static void put(char *out, size_t max, size_t *len, const char *fmt, ...) __attribute__((format(printf, 4, 5)));
+static void put(char *out, size_t max, size_t *len, const char *fmt, ...)
+{
+    if (*len + 1 >= max) return;
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(out + *len, max - *len, fmt, ap);
+    va_end(ap);
+    if (n < 0) return;
+    *len += (size_t)n < max - *len ? (size_t)n : max - *len - 1;
+}
+
+size_t form_text_describe(const lamp_form_t *f, char *out, size_t max)
+{
+    size_t len = 0;
+    if (!max) return 0;
+    out[0] = 0;
+    put(out, max, &len, "PHYSICAL FORM: %s (custom form, %d segments, %d LEDs).", f->name, f->n_segments, f->count);
+    put(out, max, &len,
+        " The lamp renders as one flat strip: w=%d, h=1, idx 0..%d; x equals idx and y is 0, so x and y are not spatial.",
+        f->count, f->count - 1);
+    for (int i = 0; i < f->n_segments; i++) {
+        const form_segment_t *s = &f->segments[i];
+        int n = s->w * s->h;
+        int a = s->first, b = s->first + n - 1;
+        if (s->kind == FORM_KIND_RING)
+            put(out, max, &len,
+                " Segment %d: ring of %d LEDs, idx %d..%d; sx 0 is the top, rising clockwise, and sx %d sits next to sx 0 (angle = sx / sw).",
+                i, n, a, b, n - 1);
+        else if (s->kind == FORM_KIND_MATRIX)
+            put(out, max, &len,
+                " Segment %d: matrix %dx%d, idx %d..%d; sx 0..%d runs left to right, sy 0..%d top to bottom.",
+                i, s->w, s->h, a, b, s->w - 1, s->h - 1);
+        else
+            put(out, max, &len, " Segment %d: strip of %d LEDs, idx %d..%d; sx 0..%d runs along it.", i, n, a, b, n - 1);
+    }
+    put(out, max, &len,
+        " Per pixel a script also gets seg (segment number), segs (number of segments), kind (0 strip, 1 ring, 2 matrix), "
+        "sx and sy (position inside the segment), sw and sh (segment size) and sidx (index inside the segment). "
+        "Use these instead of idx ranges.");
+    if (f->note[0]) put(out, max, &len, " Note from the owner: %s", f->note);
+    return len;
+}

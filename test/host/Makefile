@@ -17,3 +17,4 @@ test:
 	cc -std=c11 -O1 -Wall -Werror -I../../main ../../main/swarm_ver.c test_swarm_ver.c -o $(TMPDIR)/test_swarm_ver && $(TMPDIR)/test_swarm_ver
 	cc -std=c11 -Wall -Werror -I../../main ../../main/http_slowest.c test_http_slowest.c -o $(TMPDIR)/test_http_slowest && $(TMPDIR)/test_http_slowest
 	cc -std=c11 -Wall -Werror -I../../main test_net_name.c -o $(TMPDIR)/test_net_name && $(TMPDIR)/test_net_name
+	cc -std=c11 -Wall -Werror -I../../main -I$(CJSON) $(CJSON)/cJSON.c ../../main/form_text.c test_form_text.c -o $(TMPDIR)/test_form_text && $(TMPDIR)/test_form_text

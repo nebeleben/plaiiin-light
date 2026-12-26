@@ -1,0 +1,293 @@
+{
+ "cases": [
+  {
+   "id": "sideboard",
+   "text": "name Sideboard\nring 24 top 3\nmatrix 8x8 start bottom-left zigzag\nstrip 60 reversed\nnote The ring sits on top of the matrix.\nnote The strip runs along the shelf edge.\n",
+   "form": {
+    "name": "Sideboard",
+    "note": "The ring sits on top of the matrix. The strip runs along the shelf edge.",
+    "count": 148,
+    "segments": [
+     {
+      "kind": "ring",
+      "w": 24,
+      "h": 1,
+      "first": 0,
+      "reversed": false,
+      "top": 3,
+      "corner": "top-left",
+      "zigzag": false,
+      "columns": false
+     },
+     {
+      "kind": "matrix",
+      "w": 8,
+      "h": 8,
+      "first": 24,
+      "reversed": false,
+      "top": 0,
+      "corner": "bottom-left",
+      "zigzag": true,
+      "columns": false
+     },
+     {
+      "kind": "strip",
+      "w": 60,
+      "h": 1,
+      "first": 88,
+      "reversed": true,
+      "top": 0,
+      "corner": "top-left",
+      "zigzag": false,
+      "columns": false
+     }
+    ]
+   },
+   "describe": "PHYSICAL FORM: Sideboard (custom form, 3 segments, 148 LEDs). The lamp renders as one flat strip: w=148, h=1, idx 0..147; x equals idx and y is 0, so x and y are not spatial. Segment 0: ring of 24 LEDs, idx 0..23; sx 0 is the top, rising clockwise, and sx 23 sits next to sx 0 (angle = sx / sw). Segment 1: matrix 8x8, idx 24..87; sx 0..7 runs left to right, sy 0..7 top to bottom. Segment 2: strip of 60 LEDs, idx 88..147; sx 0..59 runs along it. Per pixel a script also gets seg (segment number), segs (number of segments), kind (0 strip, 1 ring, 2 matrix), sx and sy (position inside the segment), sw and sh (segment size) and sidx (index inside the segment). Use these instead of idx ranges. Note from the owner: The ring sits on top of the matrix. The strip runs along the shelf edge."
+  },
+  {
+   "id": "minimal",
+   "text": "name A\nstrip 1\n",
+   "form": {
+    "name": "A",
+    "note": "",
+    "count": 1,
+    "segments": [
+     {
+      "kind": "strip",
+      "w": 1,
+      "h": 1,
+      "first": 0,
+      "reversed": false,
+      "top": 0,
+      "corner": "top-left",
+      "zigzag": false,
+      "columns": false
+     }
+    ]
+   }
+  },
+  {
+   "id": "comments",
+   "text": "# c\n\nname B\nring 12 reversed\n",
+   "form": {
+    "name": "B",
+    "note": "",
+    "count": 12,
+    "segments": [
+     {
+      "kind": "ring",
+      "w": 12,
+      "h": 1,
+      "first": 0,
+      "reversed": true,
+      "top": 0,
+      "corner": "top-left",
+      "zigzag": false,
+      "columns": false
+     }
+    ]
+   }
+  },
+  {
+   "id": "crlf",
+   "text": "name Sideboard\r\nring 24 top 3\r\nmatrix 8x8 start bottom-left zigzag\r\nstrip 60 reversed\r\nnote The ring sits on top of the matrix.\r\nnote The strip runs along the shelf edge.\r\n",
+   "form": {
+    "name": "Sideboard",
+    "note": "The ring sits on top of the matrix. The strip runs along the shelf edge.",
+    "count": 148,
+    "segments": [
+     {
+      "kind": "ring",
+      "w": 24,
+      "h": 1,
+      "first": 0,
+      "reversed": false,
+      "top": 3,
+      "corner": "top-left",
+      "zigzag": false,
+      "columns": false
+     },
+     {
+      "kind": "matrix",
+      "w": 8,
+      "h": 8,
+      "first": 24,
+      "reversed": false,
+      "top": 0,
+      "corner": "bottom-left",
+      "zigzag": true,
+      "columns": false
+     },
+     {
+      "kind": "strip",
+      "w": 60,
+      "h": 1,
+      "first": 88,
+      "reversed": true,
+      "top": 0,
+      "corner": "top-left",
+      "zigzag": false,
+      "columns": false
+     }
+    ]
+   }
+  },
+  {
+   "id": "tabs",
+   "text": "name\tTabbed  \nmatrix\t4x2\tcolumns\n",
+   "form": {
+    "name": "Tabbed",
+    "note": "",
+    "count": 8,
+    "segments": [
+     {
+      "kind": "matrix",
+      "w": 4,
+      "h": 2,
+      "first": 0,
+      "reversed": false,
+      "top": 0,
+      "corner": "top-left",
+      "zigzag": false,
+      "columns": true
+     }
+    ]
+   }
+  },
+  {
+   "id": "umlaut-name",
+   "text": "name Küche\nstrip 5\n",
+   "form": {
+    "name": "Küche",
+    "note": "",
+    "count": 5,
+    "segments": [
+     {
+      "kind": "strip",
+      "w": 5,
+      "h": 1,
+      "first": 0,
+      "reversed": false,
+      "top": 0,
+      "corner": "top-left",
+      "zigzag": false,
+      "columns": false
+     }
+    ]
+   }
+  },
+  {
+   "id": "unknown-keyword",
+   "text": "name A\nrng 24\n",
+   "error": {
+    "line": 2,
+    "message": "unknown keyword 'rng'"
+   }
+  },
+  {
+   "id": "no-size",
+   "text": "name A\nring\n",
+   "error": {
+    "line": 2,
+    "message": "ring needs a size"
+   }
+  },
+  {
+   "id": "bad-size",
+   "text": "name A\nmatrix 8\n",
+   "error": {
+    "line": 2,
+    "message": "bad size '8'"
+   }
+  },
+  {
+   "id": "unknown-option",
+   "text": "name A\nstrip 5 zigzag\n",
+   "error": {
+    "line": 2,
+    "message": "unknown option 'zigzag'"
+   }
+  },
+  {
+   "id": "top-range",
+   "text": "name A\nring 24 top 24\n",
+   "error": {
+    "line": 2,
+    "message": "top needs a number below 24"
+   }
+  },
+  {
+   "id": "bad-corner",
+   "text": "name A\nmatrix 2x2 start middle\n",
+   "error": {
+    "line": 2,
+    "message": "start needs top-left, top-right, bottom-left or bottom-right"
+   }
+  },
+  {
+   "id": "side",
+   "text": "name A\nmatrix 65x1\n",
+   "error": {
+    "line": 2,
+    "message": "matrix side must be 1 to 64"
+   }
+  },
+  {
+   "id": "too-many",
+   "text": "name A\nstrip 1\nstrip 1\nstrip 1\nstrip 1\nstrip 1\nstrip 1\nstrip 1\nstrip 1\nstrip 1\nstrip 1\nstrip 1\nstrip 1\nstrip 1\nstrip 1\nstrip 1\nstrip 1\nstrip 1\n",
+   "error": {
+    "line": 18,
+    "message": "more than 16 segments"
+   }
+  },
+  {
+   "id": "too-long",
+   "text": "name A\nmatrix 64x16\nstrip 1\n",
+   "error": {
+    "line": 3,
+    "message": "more than 1024 LEDs"
+   }
+  },
+  {
+   "id": "name-twice",
+   "text": "name A\nname B\nstrip 1\n",
+   "error": {
+    "line": 2,
+    "message": "name given twice"
+   }
+  },
+  {
+   "id": "name-long",
+   "text": "name xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nstrip 1\n",
+   "error": {
+    "line": 1,
+    "message": "name is longer than 32 bytes"
+   }
+  },
+  {
+   "id": "no-name",
+   "text": "strip 1\n",
+   "error": {
+    "line": 0,
+    "message": "no name"
+   }
+  },
+  {
+   "id": "no-segment",
+   "text": "name A\n",
+   "error": {
+    "line": 0,
+    "message": "no segment"
+   }
+  },
+  {
+   "id": "note-long",
+   "text": "name A\nstrip 1\nnote xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n",
+   "error": {
+    "line": 3,
+    "message": "note is longer than 400 bytes"
+   }
+  }
+ ]
+}
