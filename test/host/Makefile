@@ -18,3 +18,4 @@ test:
 	cc -std=c11 -Wall -Werror -I../../main ../../main/http_slowest.c test_http_slowest.c -o $(TMPDIR)/test_http_slowest && $(TMPDIR)/test_http_slowest
 	cc -std=c11 -Wall -Werror -I../../main test_net_name.c -o $(TMPDIR)/test_net_name && $(TMPDIR)/test_net_name
 	cc -std=c11 -Wall -Werror -I../../main -I$(CJSON) $(CJSON)/cJSON.c ../../main/form_text.c test_form_text.c -o $(TMPDIR)/test_form_text && $(TMPDIR)/test_form_text
+	cc -std=c11 -Wall -Werror -I../../main ../../main/form_text.c ../../main/form_map.c test_form_map.c -o $(TMPDIR)/test_form_map && $(TMPDIR)/test_form_map
