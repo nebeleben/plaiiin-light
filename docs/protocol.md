@@ -80,7 +80,7 @@ Stable endpoints. Newer endpoints are added in the companion specs.
 
 | Method | Path | Returns / Body |
 |---|---|---|
-| GET  | `/api`              | Device info — `vendor`, `apiVersion`, `firmwareVersion`, `nodeName`, `deviceId`, `ledPin`, `ledClkPin`, `ledCount`, `ledType`, `lampType`, `lampForm`, `modelName`, `modelVersion`, `physicalW/H`, `logicalW/H`, `pixelGroupW/H`, `rotation`, `origin`, `serpentine`, `serpentineAxis`, button pins, `timedScenes` (whether the lamp plays timed scenes). |
+| GET  | `/api`              | Device info — `vendor`, `apiVersion`, `firmwareVersion`, `nodeName`, `deviceId`, `ledPin`, `ledClkPin`, `ledCount`, `ledType`, `lampType`, `lampForm`, `modelName`, `modelVersion`, `physicalW/H`, `logicalW/H`, `pixelGroupW/H`, `rotation`, `origin`, `serpentine`, `serpentineAxis`, button pins, `timedScenes` (whether the lamp plays timed scenes), `customForm` (a custom form is applied; see Custom forms) and `formName` (its name, `""` without one). |
 | GET  | `/api/state`        | `{on, color:[r,g,b], mode, brightness, currentScript?, scene?, timeline?}` — `scene` (2.7.0): the scene last activated, while the lamp still shows it, else `null` (see [Scenes](#scenes-apiscenes)); `timeline`: where a running timed scene is, else `null` (see [Timed scenes](#scenes-apiscenes)) |
 | GET  | `/api/whoami`       | `{role, paired}` — see sharing-api; an `ai` key also gets `{perms, maxBrightness, onlyWhenOn}`. |
 | GET  | `/api/openapi.json` | The whole HTTP contract as **OpenAPI 3** (source: [`openapi.json`](openapi.json)), served `Content-Encoding: gzip`. No auth — so an AI agent or tool-binding client can bind every operation from the lamp itself, before pairing. |
@@ -406,18 +406,23 @@ the wire contract — any client may implement its own editor against it.
 A lamp built from several LED parts (strips, rings, matrices) can keep a
 short text that describes them. The lamp then maps its pixels onto the real
 wiring, and scripts see the parts as segments. Only the `strip` firmware takes
-a form; on other builds the writing routes answer 409
-`{"error":"forms need the strip firmware","build":"<form>"}`. The text is at
-most 2048 bytes.
+a form; on other builds `PUT` and `DELETE /api/form` and `POST /api/form/check`
+answer 409 `{"error":"forms need the strip firmware","build":"<form>"}`.
+Firmware older than forms answers 404 on every `/api/form` route. The text is
+at most 2048 bytes of UTF-8 text: a text holding invalid UTF-8, a NUL, a control
+character other than tab, CR and LF, or DEL is refused as a whole with
+400 `{"error":"invalid character","line":N}`, N the line of the first such
+byte (comment lines included).
 
 | Method | Path | Description |
 |---|---|---|
 | GET | `/api/form` | `{supported, custom, applied, name, count, text, note, segments:[{kind, count, w, h, first}]}`. Without a stored form `custom` and `applied` are false and there is one segment over the render grid. User role. |
-| PUT | `/api/form` | Body is the form text. Stores it and applies it. `?setCount=<n>` agrees to a new LED count; the lamp then restarts and the answer carries `restart:true`. Answers `{status, restart, segmentsEffect}`. 400 `{error, line}` for a bad text, 409 `{error:"count", current, new}` when the count differs and was not agreed, 507 when the storage is full. Admin role. |
-| DELETE | `/api/form` | Removes the stored form. Also 200 when nothing was stored. Admin role. |
-| POST | `/api/form/check` | Body is the form text. Parses it without storing: `{ok, name, count, note, segments}` or 400 `{error, line}`. User role. |
+| PUT | `/api/form` | Body is the form text. Stores it and applies it. `?setCount=<n>` agrees to a new LED count; the lamp then restarts and the answer carries `restart:true`. Answers `{status, restart, segmentsEffect}`. 400 `{error, line}` for a bad text (`line` 0: about the whole text), 409 `{error:"count", current, new}` when the count differs and was not agreed, 409 `{error, build}` on other builds, 507 when the storage is full, 500 `{error:"save failed"}` when it could not be saved. Admin role. |
+| DELETE | `/api/form` | Removes the stored form. Also 200 when nothing was stored. 409 `{error, build}` on other builds, 500 `{error:"save failed"}` when the form could not be deleted. Admin role. |
+| POST | `/api/form/check` | Body is the form text. Parses it without storing: `{ok, name, count, note, segments}`, 400 `{error, line}`, or 409 `{error, build}` on other builds. User role. |
 
-`GET /api` also reports `customForm` (the form is applied) and `formName`.
+`GET /api` also reports `customForm` (the form is applied) and `formName`;
+a client can skip `GET /api/form` when `customForm` is false or absent.
 AI access keys can read `GET /api/form` but not change the form.
 
 ### Saved images (`/api/images`)

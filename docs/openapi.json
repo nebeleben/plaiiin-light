@@ -310,6 +310,9 @@
               }
             }
           },
+          "404": {
+            "description": "Firmware older than forms: the route does not exist. Clients treat it as a lamp without forms."
+          },
           "default": {
             "$ref": "#/components/responses/Error"
           }
@@ -318,7 +321,7 @@
       "put": {
         "operationId": "putForm",
         "summary": "Store and apply a custom form",
-        "description": "Body is the form text (at most 2048 bytes). `?setCount=<n>` agrees to a new LED count; with a new count the lamp restarts (`restart:true`). 400 `{error,line}` for a bad text, 409 `{error:\"count\",current,new}` when the count differs and was not agreed, 409 on builds other than the strip firmware, 507 when the storage is full. Admin role.",
+        "description": "Body is the form text (at most 2048 bytes). `?setCount=<n>` agrees to a new LED count; with a new count the lamp restarts (`restart:true`). 400 `{error,line}` for a bad text (also `invalid character`: invalid UTF-8, NUL or a control other than tab/CR/LF anywhere in it), 409 `{error:\"count\",current,new}` when the count differs and was not agreed, 409 on builds other than the strip firmware, 507 when the storage is full. Admin role.",
         "tags": [
           "effects"
         ],
@@ -373,6 +376,64 @@
               }
             }
           },
+          "400": {
+            "description": "The text is refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FormTextError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Firmware older than forms: the route does not exist. Clients treat it as a lamp without forms."
+          },
+          "409": {
+            "description": "Count not agreed, or not the strip firmware",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FormConflict"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The form could not be saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "example": "save failed"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "507": {
+            "description": "The storage is full",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "integer",
+                      "example": 507
+                    }
+                  }
+                }
+              }
+            }
+          },
           "default": {
             "$ref": "#/components/responses/Error"
           }
@@ -396,6 +457,35 @@
               }
             }
           },
+          "404": {
+            "description": "Firmware older than forms: the route does not exist. Clients treat it as a lamp without forms."
+          },
+          "409": {
+            "description": "Not the strip firmware",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FormConflict"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The form could not be saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "example": "save failed"
+                    }
+                  }
+                }
+              }
+            }
+          },
           "default": {
             "$ref": "#/components/responses/Error"
           }
@@ -406,7 +496,7 @@
       "post": {
         "operationId": "checkForm",
         "summary": "Check a form text",
-        "description": "Parses the text without storing it. 400 `{error,line}` when it does not parse. User role.",
+        "description": "Parses the text without storing it. 400 `{error,line}` when it does not parse (the same rules as PUT, `invalid character` included); 409 on builds other than the strip firmware. User role.",
         "tags": [
           "effects"
         ],
@@ -456,6 +546,29 @@
                     "note",
                     "segments"
                   ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The text is refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FormTextError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Firmware older than forms: the route does not exist. Clients treat it as a lamp without forms."
+          },
+          "409": {
+            "description": "Not the strip firmware",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FormConflict"
                 }
               }
             }
@@ -3214,6 +3327,14 @@
           "timedScenes": {
             "type": "boolean",
             "description": "Whether the lamp plays scenes that carry a timeline. It always stores and validates them. Apps offer timed scenes only when this is true."
+          },
+          "customForm": {
+            "type": "boolean",
+            "description": "A custom form is applied (strip firmware); see GET /api/form. Absent on firmware without forms."
+          },
+          "formName": {
+            "type": "string",
+            "description": "The applied custom form's name; empty without one. Absent on firmware without forms."
           }
         }
       },
@@ -3683,6 +3804,45 @@
             "maxLength": 32
           }
         }
+      },
+      "FormTextError": {
+        "type": "object",
+        "description": "Why a form text was refused. `line` is 1-based; 0 means the whole text (too long, no name, no segment). A text holding invalid UTF-8, a NUL, a control character other than tab, CR and LF, or DEL is refused with `invalid character` and the line of the first such byte.",
+        "properties": {
+          "error": {
+            "type": "string",
+            "example": "unknown keyword 'rng'"
+          },
+          "line": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "error",
+          "line"
+        ]
+      },
+      "FormConflict": {
+        "type": "object",
+        "description": "`{error:\"count\",current,new}`: the text has another LED count than the lamp and `setCount` did not agree to it. `{error:\"forms need the strip firmware\",build}`: the build takes no form.",
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "current": {
+            "type": "integer"
+          },
+          "new": {
+            "type": "integer"
+          },
+          "build": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "error"
+        ]
       }
     }
   }

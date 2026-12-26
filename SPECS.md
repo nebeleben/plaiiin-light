@@ -608,7 +608,7 @@ All pages share a consistent theme with day/night mode toggle (persisted in brow
 ### HTTP API
 | Endpoint | Method | Description |
 |---|---|---|
-| `/api` | GET | Device info (vendor, apiVersion, LED count, type, form, physicalW/H, logicalW/H, pixelGroupW/H) |
+| `/api` | GET | Device info (vendor, apiVersion, LED count, type, form, physicalW/H, logicalW/H, pixelGroupW/H, customForm, formName) |
 | `/api/power` | POST | `{"on": true/false}` — Turn LEDs on/off |
 | `/api/color` | POST | `{"colors": [[r,g,b], ...]}` — Set LED colors (values clamped 0–255) |
 | `/api/state` | GET | `{on, color:[r,g,b], mode, brightness}` — Current lamp state |
@@ -637,9 +637,9 @@ All pages share a consistent theme with day/night mode toggle (persisted in brow
 | `/api/ai/key` | GET/PUT/DELETE | AI key presence (`{hasKey,len}`) / set / clear (raw key never returned) |
 | `/api/form-prompt` | GET/PUT/DELETE | Per-lamp form descriptor injected into AI compose prompts |
 | `/api/form` | GET | `{supported, custom, applied, name, count, text, note, segments}` — the lamp's custom form (user) |
-| `/api/form` | PUT | body = form text, `?setCount=<n>` agrees to a new LED count — store and apply a form; `strip` build only (admin) |
+| `/api/form` | PUT | body = form text, `?setCount=<n>` agrees to a new LED count — store and apply a form; `strip` build only (admin). 400 `{error,line}` for a bad text — also `invalid character` for invalid UTF-8, NUL or a control other than tab/CR/LF anywhere in it; 409 count not agreed or other build; 507 storage full |
 | `/api/form` | DELETE | Remove the form (admin) |
-| `/api/form/check` | POST | body = form text — parse without storing (user) |
+| `/api/form/check` | POST | body = form text — parse without storing (user); same 400 errors as PUT |
 | `/api/buttons` | GET | `{single, active, pwrPin, nextPin, prevPin}` — hardware-button settings (user) |
 | `/api/buttons` | PUT | `{"single":bool}` — switch single-button control on/off, applied live (admin) |
 | `/api/ntp` | GET | `{enabled, server, synced, lastSyncAgeS, now}` — time-sync (NTP) settings and state (user) |
