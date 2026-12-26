@@ -291,6 +291,181 @@
         "security": []
       }
     },
+    "/api/form": {
+      "get": {
+        "operationId": "getForm",
+        "summary": "The lamp's custom form",
+        "description": "The form text and the segments the lamp is built from. Without a stored form, `custom` and `applied` are false and there is one segment over the render grid. `supported` is false on builds other than the strip firmware. User role.",
+        "tags": [
+          "effects"
+        ],
+        "responses": {
+          "200": {
+            "description": "The form",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Form"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "put": {
+        "operationId": "putForm",
+        "summary": "Store and apply a custom form",
+        "description": "Body is the form text (at most 2048 bytes). `?setCount=<n>` agrees to a new LED count; with a new count the lamp restarts (`restart:true`). 400 `{error,line}` for a bad text, 409 `{error:\"count\",current,new}` when the count differs and was not agreed, 409 on builds other than the strip firmware, 507 when the storage is full. Admin role.",
+        "tags": [
+          "effects"
+        ],
+        "parameters": [
+          {
+            "name": "setCount",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "description": "Agree to this LED count."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "text/plain": {
+              "schema": {
+                "type": "string",
+                "maxLength": 2048,
+                "description": "The form text."
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Stored",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "string"
+                    },
+                    "restart": {
+                      "type": "boolean"
+                    },
+                    "segmentsEffect": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "restart",
+                    "segmentsEffect"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteForm",
+        "summary": "Remove the custom form",
+        "description": "Deletes the stored form; the lamp is a plain strip at once. Also answers 200 when nothing was stored. Admin role.",
+        "tags": [
+          "effects"
+        ],
+        "responses": {
+          "200": {
+            "description": "Removed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/form/check": {
+      "post": {
+        "operationId": "checkForm",
+        "summary": "Check a form text",
+        "description": "Parses the text without storing it. 400 `{error,line}` when it does not parse. User role.",
+        "tags": [
+          "effects"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "text/plain": {
+              "schema": {
+                "type": "string",
+                "maxLength": 2048,
+                "description": "The form text."
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The text is valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "count": {
+                      "type": "integer"
+                    },
+                    "note": {
+                      "type": "string"
+                    },
+                    "segments": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/FormSegment"
+                      }
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "name",
+                    "count",
+                    "note",
+                    "segments"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/api/form-prompt": {
       "get": {
         "operationId": "getFormPrompt",
@@ -3296,6 +3471,80 @@
             "description": "1–32 bytes UTF-8, no control characters. Empty or null clears it (rename only)."
           }
         }
+      },
+      "Form": {
+        "type": "object",
+        "properties": {
+          "supported": {
+            "type": "boolean"
+          },
+          "custom": {
+            "type": "boolean"
+          },
+          "applied": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "count": {
+            "type": "integer"
+          },
+          "text": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          },
+          "segments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FormSegment"
+            }
+          }
+        },
+        "required": [
+          "supported",
+          "custom",
+          "applied",
+          "name",
+          "count",
+          "text",
+          "note",
+          "segments"
+        ]
+      },
+      "FormSegment": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "strip",
+              "ring",
+              "matrix"
+            ]
+          },
+          "count": {
+            "type": "integer"
+          },
+          "w": {
+            "type": "integer"
+          },
+          "h": {
+            "type": "integer"
+          },
+          "first": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "count",
+          "w",
+          "h",
+          "first"
+        ]
       },
       "WhoAmI": {
         "type": "object",

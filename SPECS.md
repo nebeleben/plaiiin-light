@@ -636,6 +636,10 @@ All pages share a consistent theme with day/night mode toggle (persisted in brow
 | `/api/reset` | POST | `{"scope":"wifi"\|"full"}` — factory reset (Bearer token required) |
 | `/api/ai/key` | GET/PUT/DELETE | AI key presence (`{hasKey,len}`) / set / clear (raw key never returned) |
 | `/api/form-prompt` | GET/PUT/DELETE | Per-lamp form descriptor injected into AI compose prompts |
+| `/api/form` | GET | `{supported, custom, applied, name, count, text, note, segments}` — the lamp's custom form (user) |
+| `/api/form` | PUT | body = form text, `?setCount=<n>` agrees to a new LED count — store and apply a form; `strip` build only (admin) |
+| `/api/form` | DELETE | Remove the form (admin) |
+| `/api/form/check` | POST | body = form text — parse without storing (user) |
 | `/api/buttons` | GET | `{single, active, pwrPin, nextPin, prevPin}` — hardware-button settings (user) |
 | `/api/buttons` | PUT | `{"single":bool}` — switch single-button control on/off, applied live (admin) |
 | `/api/ntp` | GET | `{enabled, server, synced, lastSyncAgeS, now}` — time-sync (NTP) settings and state (user) |

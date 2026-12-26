@@ -125,6 +125,19 @@ each call emits one pixel via `emit()` / `emitBright()` / `emitHSV()`. The
 shared `lampos/portal/shade-runtime.js` runtime is the reference
 implementation used by the firmware and every client's preview.
 
+A script also gets eight values that tell it which part of the lamp a pixel
+belongs to:
+
+- `seg`: the segment number, from 0.
+- `segs`: the number of segments.
+- `kind`: 0 for a strip, 1 for a ring, 2 for a matrix.
+- `sx`, `sy`: the pixel's position inside its segment.
+- `sw`, `sh`: the size of the segment.
+- `sidx`: the pixel's index inside its segment.
+
+Without a custom form the whole grid is one segment. A script's own variable
+of the same name wins.
+
 ### Scenes (`/api/scenes`)
 
 A **scene** is a named, saved snapshot of what the lamp shows, recalled in
@@ -387,6 +400,25 @@ differ.
 **Clients.** The macOS/iOS/Android apps' **Draw** tab (creator role or
 above) is the reference producer, but `/api/frame` is a normal part of
 the wire contract — any client may implement its own editor against it.
+
+### Custom forms (`/api/form`)
+
+A lamp built from several LED parts (strips, rings, matrices) can keep a
+short text that describes them. The lamp then maps its pixels onto the real
+wiring, and scripts see the parts as segments. Only the `strip` firmware takes
+a form; on other builds the writing routes answer 409
+`{"error":"forms need the strip firmware","build":"<form>"}`. The text is at
+most 2048 bytes.
+
+| Method | Path | Description |
+|---|---|---|
+| GET | `/api/form` | `{supported, custom, applied, name, count, text, note, segments:[{kind, count, w, h, first}]}`. Without a stored form `custom` and `applied` are false and there is one segment over the render grid. User role. |
+| PUT | `/api/form` | Body is the form text. Stores it and applies it. `?setCount=<n>` agrees to a new LED count; the lamp then restarts and the answer carries `restart:true`. Answers `{status, restart, segmentsEffect}`. 400 `{error, line}` for a bad text, 409 `{error:"count", current, new}` when the count differs and was not agreed, 507 when the storage is full. Admin role. |
+| DELETE | `/api/form` | Removes the stored form. Also 200 when nothing was stored. Admin role. |
+| POST | `/api/form/check` | Body is the form text. Parses it without storing: `{ok, name, count, note, segments}` or 400 `{error, line}`. User role. |
+
+`GET /api` also reports `customForm` (the form is applied) and `formName`.
+AI access keys can read `GET /api/form` but not change the form.
 
 ### Saved images (`/api/images`)
 

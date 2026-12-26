@@ -61,6 +61,10 @@ int main(void)
     for (unsigned i = 0; i < sizeof denied_post / sizeof denied_post[0]; i++)
         R(POST, denied_post[i], AI_ROUTE_DENIED);
     R(PUT, "/api/form-prompt", AI_ROUTE_DENIED);
+    R(GET, "/api/form", AI_ROUTE_READ);
+    R(PUT, "/api/form", AI_ROUTE_DENIED);
+    R(DELETE, "/api/form", AI_ROUTE_DENIED);
+    R(POST, "/api/form/check", AI_ROUTE_DENIED);
     R(DELETE, "/api/pair", AI_ROUTE_DENIED);
     R(PATCH, "/api/keys/ab12cd34", AI_ROUTE_DENIED);
 

@@ -11,6 +11,7 @@
 #include "plbc.h"
 #include <stdlib.h>
 #include "js_api.h"
+#include "form_api.h"
 #include "light_api.h"
 #include "scene_api.h"
 #include "scene_run.h"
@@ -570,6 +571,7 @@ void app_main(void)
         error_light_set(ERROR_LIGHT_CONFIG_ERROR);
     } else {
         js_api_register(server);
+        form_api_register(server);
         ai_key_api_register(server);
         reset_key_api_register(server);
         keys_api_register(server);

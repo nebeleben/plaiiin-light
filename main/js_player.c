@@ -166,6 +166,11 @@ static void get_render_grid(int *w, int *h, bool *is_wormhole, bool *is_cube)
     }
 }
 
+void js_player_render_grid(int *w, int *h)
+{
+    get_render_grid(w, h, NULL, NULL);
+}
+
 /* ------------------------------------------------------------------------
  * Player task
  * ------------------------------------------------------------------------ */

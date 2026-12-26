@@ -14,6 +14,9 @@
 
 esp_err_t js_player_init(void);
 
+/** The grid a script renders into (w x h). */
+void js_player_render_grid(int *w, int *h);
+
 /** Validate + load a script from source. Returns an error message on failure
  *  (pointer valid until the next call). */
 esp_err_t js_player_validate(const char *source, const char **err_out);
