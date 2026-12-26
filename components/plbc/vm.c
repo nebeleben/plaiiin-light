@@ -72,6 +72,39 @@ esp_err_t plbc_runtime_init(plbc_runtime_t *rt, const plbc_program_t *prog,
     return ESP_OK;
 }
 
+void plbc_runtime_set_segments(plbc_runtime_t *rt, const plbc_segment_t *segs, int n)
+{
+    if (!rt) return;
+    rt->segs = (segs && n > 0) ? segs : NULL;
+    rt->n_segs = rt->segs ? n : 0;
+    rt->seg_cur = 0;
+}
+
+/* The values behind the segment inputs for one pixel. */
+typedef struct { int seg, segs, kind, sx, sy, sw, sh, sidx; } seg_view_t;
+
+static seg_view_t segment_view(plbc_runtime_t *rt, int pixel_idx)
+{
+    seg_view_t v;
+    if (!rt->segs) {
+        v.seg = 0; v.segs = 1; v.kind = rt->h > 1 ? 2 : 0;
+        v.sw = rt->w; v.sh = rt->h; v.sidx = pixel_idx;
+        v.sx = pixel_idx % rt->w; v.sy = pixel_idx / rt->w;
+        return v;
+    }
+    int cur = rt->seg_cur;
+    if (cur >= rt->n_segs || pixel_idx < rt->segs[cur].first) cur = 0;
+    while (cur + 1 < rt->n_segs && pixel_idx >= rt->segs[cur + 1].first) cur++;
+    rt->seg_cur = cur;
+    const plbc_segment_t *s = &rt->segs[cur];
+    v.seg = cur; v.segs = rt->n_segs; v.kind = s->kind;
+    v.sw = s->w; v.sh = s->h;
+    v.sidx = pixel_idx - s->first;
+    v.sx = s->w > 0 ? v.sidx % s->w : 0;
+    v.sy = s->w > 0 ? v.sidx / s->w : 0;
+    return v;
+}
+
 void plbc_runtime_free(plbc_runtime_t *rt)
 {
     if (!rt) return;
@@ -201,6 +234,15 @@ esp_err_t plbc_run_pixel(const plbc_program_t *prog,
             case PLBC_LOAD_BASE_B: PUSH((float)rt->base_b); break;
             case PLBC_LOAD_PLAY_START: PUSH((float)rt->play_start_ms); break;
             case PLBC_LOAD_TIME:       PUSH((float)rt->now_ms); break;
+
+            case PLBC_LOAD_SEG:  PUSH((float)segment_view(rt, pixel_idx).seg);  break;
+            case PLBC_LOAD_SEGS: PUSH((float)segment_view(rt, pixel_idx).segs); break;
+            case PLBC_LOAD_KIND: PUSH((float)segment_view(rt, pixel_idx).kind); break;
+            case PLBC_LOAD_SX:   PUSH((float)segment_view(rt, pixel_idx).sx);   break;
+            case PLBC_LOAD_SY:   PUSH((float)segment_view(rt, pixel_idx).sy);   break;
+            case PLBC_LOAD_SW:   PUSH((float)segment_view(rt, pixel_idx).sw);   break;
+            case PLBC_LOAD_SH:   PUSH((float)segment_view(rt, pixel_idx).sh);   break;
+            case PLBC_LOAD_SIDX: PUSH((float)segment_view(rt, pixel_idx).sidx); break;
 
             case PLBC_LOAD_PARAM: {
                 uint8_t i = code[pc++];

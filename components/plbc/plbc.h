@@ -83,6 +83,17 @@ typedef enum {
     PLBC_LOAD_PLAY_START= 0x29,  /* ms-since-boot at js_player_start; per-run seed */
     PLBC_LOAD_TIME      = 0x2A,  /* ms since this playback started; advances per frame */
 
+    /* Segment inputs: which LED part (strip, ring, matrix) holds this pixel
+     * and where the pixel sits inside it. See plbc_runtime_set_segments(). */
+    PLBC_LOAD_SEG       = 0x38,  /* segment number */
+    PLBC_LOAD_SEGS      = 0x39,  /* number of segments */
+    PLBC_LOAD_KIND      = 0x3A,  /* segment kind (0 strip, 1 ring, 2 matrix) */
+    PLBC_LOAD_SX        = 0x3B,  /* column inside the segment */
+    PLBC_LOAD_SY        = 0x3C,  /* row inside the segment */
+    PLBC_LOAD_SW        = 0x3D,  /* segment width */
+    PLBC_LOAD_SH        = 0x3E,  /* segment height */
+    PLBC_LOAD_SIDX      = 0x3F,  /* pixel index inside the segment */
+
     /* Params (read-only at runtime) */
     PLBC_LOAD_PARAM     = 0x30,  /* + u8 idx */
 
@@ -189,6 +200,12 @@ typedef struct {
     uint8_t code[PLBC_MAX_CODE];
 } plbc_program_t;
 
+#define PLBC_MAX_SEGMENTS 16
+
+/* One LED part of a lamp. A segment holds w*h pixels starting at flat index
+ * `first`; `kind` is passed to scripts as-is. */
+typedef struct { uint16_t first; uint16_t w, h; uint8_t kind; } plbc_segment_t;
+
 /* Per-execution state — owned by the caller (player_task / validate). The
  * bytecode is in `prog`; everything that mutates lives here. */
 typedef struct {
@@ -214,6 +231,11 @@ typedef struct {
      * right way to drive animations now that fps is variable (the old
      * `frame * dt` pattern was implicitly assuming 10 fps). */
     uint32_t now_ms;
+    /* Segment table (see plbc_runtime_set_segments) and the segment the last
+     * pixel was in; pixels run in rising order, so the lookup resumes there. */
+    const plbc_segment_t *segs;
+    int n_segs;
+    int seg_cur;
 } plbc_runtime_t;
 
 /* Compile JS-subset source to a program. On error, returns ESP_FAIL and
@@ -241,6 +263,13 @@ size_t plbc_serialized_size(const plbc_program_t *prog);
  * Caller must free via plbc_runtime_free. */
 esp_err_t plbc_runtime_init(plbc_runtime_t *rt, const plbc_program_t *prog,
                             int w, int h);
+
+/* Tell the runtime how the lamp is divided into segments, for the scripts'
+ * seg/segs/kind/sx/sy/sw/sh/sidx inputs. `segs` stays owned by the caller and
+ * must outlive the runtime. NULL or n <= 0: one segment over the whole grid.
+ * A pixel past the last segment gets the last segment's values, with sidx
+ * counted on. Call right after plbc_runtime_init. */
+void plbc_runtime_set_segments(plbc_runtime_t *rt, const plbc_segment_t *segs, int n);
 
 void plbc_runtime_free(plbc_runtime_t *rt);
 

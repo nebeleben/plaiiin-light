@@ -358,6 +358,22 @@ static uint8_t input_opcode(const char *name)
     return 0;
 }
 
+/* The eight segment inputs. Unlike the older inputs, a script's own local or
+ * @state of the same name wins over these (they were added after scripts
+ * already used such names). */
+static uint8_t segment_opcode(const char *name)
+{
+    if (strcmp(name, "seg") == 0) return PLBC_LOAD_SEG;
+    if (strcmp(name, "segs") == 0) return PLBC_LOAD_SEGS;
+    if (strcmp(name, "kind") == 0) return PLBC_LOAD_KIND;
+    if (strcmp(name, "sx") == 0) return PLBC_LOAD_SX;
+    if (strcmp(name, "sy") == 0) return PLBC_LOAD_SY;
+    if (strcmp(name, "sw") == 0) return PLBC_LOAD_SW;
+    if (strcmp(name, "sh") == 0) return PLBC_LOAD_SH;
+    if (strcmp(name, "sidx") == 0) return PLBC_LOAD_SIDX;
+    return 0;
+}
+
 static uint8_t base_opcode(const char *member)
 {
     if (strcmp(member, "r") == 0) return PLBC_LOAD_BASE_R;
@@ -642,6 +658,8 @@ static void parse_primary(ctx_t *c)
             emit_u8(c, (uint8_t)fi);
             return;
         }
+        uint8_t seg_op = segment_opcode(name);
+        if (seg_op) { emit_u8(c, seg_op); return; }
         verr(c, "unknown identifier '%s'", name);
         return;
     }
