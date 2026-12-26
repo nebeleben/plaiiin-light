@@ -122,18 +122,20 @@ typedef struct {
     uint32_t clock_ms;
 } live_light_t;
 
-/* A running effect is halted: it measured the old grid, and the tables must
- * not change under it. */
+/* A running effect is halted, named or not: it measured the old grid, and the
+ * tables must not change under it. Only a named one can be started again. */
 static void halt_live(live_light_t *l)
 {
     memset(l, 0, sizeof(*l));
+    if (!js_api_is_running()) return;
     const char *cur = js_api_current_name();
-    if (!js_api_is_running() || !cur || !cur[0]) return;
-    l->effect = true;
-    snprintf(l->name, sizeof(l->name), "%s", cur);
+    if (cur && cur[0]) {
+        l->effect = true;
+        snprintf(l->name, sizeof(l->name), "%s", cur);
 #ifdef CONFIG_PLAIIIN_TIMED_SCENES
-    if (!js_api_clock_ms(&l->clock_ms)) l->clock_ms = 0;
+        if (!js_api_clock_ms(&l->clock_ms)) l->clock_ms = 0;
 #endif
+    }
     js_api_halt();
 }
 
@@ -229,7 +231,7 @@ static void erase_form_prompt(void)
 
 static lamp_form_result_t write_text(const char *text, size_t len)
 {
-    esp_err_t err = js_storage_put_file(LAMP_FORM_PATH, NULL, 0, text, len, false);
+    esp_err_t err = js_storage_put_file(LAMP_FORM_PATH, text, len, NULL, 0, false);
     if (err == ESP_OK) return LAMP_FORM_OK;
     ESP_LOGW(TAG, "form text not stored: %s", esp_err_to_name(err));
     return err == JS_STORAGE_FULL ? LAMP_FORM_FULL : LAMP_FORM_IO;
