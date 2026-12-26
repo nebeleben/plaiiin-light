@@ -24,6 +24,7 @@
 #include "boot_guard.h"
 #include "keys.h"
 #include "wormhole.h"
+#include "lamp_form.h"
 #include "swarm_radio.h"
 #include "swarm.h"
 #include "device_id.h"
@@ -411,6 +412,11 @@ void app_main(void)
     // no-op for every non-wormhole lamp. Must run after led_control_init so
     // it sees the real led_count.
     wormhole_reload();
+
+    // The strip's custom form (lamp_form.h): the remap and the segment table
+    // are in place before any player starts. Needs led_control_init (the LED
+    // count) and the mounted storage. Nothing happens without a stored form.
+    lamp_form_boot();
 
     // Phase 33 — AP-mode onboarding indicator. If we're in AP mode try to
     // play the configured ap_js script; on success we also cap brightness

@@ -18,6 +18,7 @@
 #include "js_api.h"
 #include "led_control.h"
 #include "js_storage.h"
+#include "lamp_form.h"
 #include "wormhole.h"
 #include "plbc.h"
 #include "config_store.h"
@@ -245,6 +246,10 @@ static void player_task(void *arg)
         s_running = false; s_task = NULL; vTaskDelete(NULL);
         return;
     }
+    /* A custom form's segments (NULL and 0 without one: the whole grid). */
+    int n_segs = 0;
+    const plbc_segment_t *segs = lamp_form_segments(&n_segs);
+    plbc_runtime_set_segments(&rt, segs, n_segs);
 
     xSemaphoreTake(s_lock, portMAX_DELAY);
     s_active_prog = prog;

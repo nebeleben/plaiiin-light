@@ -20,3 +20,4 @@ test:
 	cc -std=c11 -Wall -Werror -I../../main -I$(CJSON) $(CJSON)/cJSON.c ../../main/form_text.c test_form_text.c -o $(TMPDIR)/test_form_text && $(TMPDIR)/test_form_text
 	cc -std=c11 -Wall -Werror -I../../main ../../main/form_text.c ../../main/form_map.c test_form_map.c -o $(TMPDIR)/test_form_map && $(TMPDIR)/test_form_map
 	cc -std=c11 -Wall -Werror -Wno-unused-function -Istubs -I../../components/plbc ../../components/plbc/compile.c ../../components/plbc/vm.c ../../components/plbc/serialize.c test_plbc_segments.c -lm -o $(TMPDIR)/test_plbc_segments && $(TMPDIR)/test_plbc_segments
+	cc -std=c11 -Wall -Werror -I../../main test_lamp_form_decide.c -o $(TMPDIR)/test_lamp_form_decide && $(TMPDIR)/test_lamp_form_decide

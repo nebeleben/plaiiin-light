@@ -4,6 +4,7 @@
 #include "frame_store.h"
 #include "image_store.h"
 #include "js_storage.h"
+#include "lamp_form.h"
 #include "led_control.h"
 #include "mdns_service.h"
 #include "scene_store.h"
@@ -94,6 +95,7 @@ esp_err_t factory_reset_full(bool reboot)
     frame_store_erase();
     image_store_erase_all();
     scene_store_erase_all();
+    lamp_form_erase();   // the custom form too; factory_reset_wifi keeps it
     static const char *const keys[] = {
         CONFIG_KEY_WIFI_SSID,
         CONFIG_KEY_WIFI_PASS,
