@@ -15,6 +15,12 @@
  *   - `// @param NAME MIN..MAX = DEF [DESC]`  -> params.NAME
  *   - `// @state NAME : DEF`                  -> bare NAME, frame-scoped
  *   - `// @state.pixel NAME : DEF`            -> NAME.pixel, per-LED state
+ *   - segment values (read-only, set per pixel; opts.segments, see render()):
+ *     seg (segment number from 0), segs (segment count), kind (0 strip,
+ *     1 ring, 2 matrix), sx/sy (position inside the segment), sw/sh
+ *     (segment size), sidx (index inside the segment). Without segments:
+ *     one segment over the whole grid (kind 2 when h > 1, else 0). A
+ *     script's own variable or @state of one of these names wins.
  *   - built-ins: sinLUT, cosLUT, floor, ceil, round, abs, sqrt, pow, min,
  *     max, clamp01, hash, random, emit, emitBright.
  *
@@ -136,6 +142,26 @@ var PLShade = (function () {
       psStore += "    __io.ps[" + j + "][idx] = " + pn + ".pixel;\n";
     }
 
+    // The eight segment values; a name the script owns (frame/pixel state, or
+    // a column-0 top-level declaration) is left to the script.
+    var SEG_NAMES = ["seg", "segs", "kind", "sx", "sy", "sw", "sh", "sidx"];
+    var owned = {};
+    for (var oi = 0; oi < ann.frameState.length; oi++) owned[ann.frameState[oi].name] = true;
+    for (var oj = 0; oj < ann.pixelState.length; oj++) owned[ann.pixelState[oj].name] = true;
+    var src = String(source);
+    for (var on = 0; on < SEG_NAMES.length; on++) {
+      if (new RegExp("^(?:let|const|var|function)\\s+" + SEG_NAMES[on] + "\\b", "m").test(src)) owned[SEG_NAMES[on]] = true;
+    }
+    var segDecl = "", segSet = "";
+    function segUse(n, expr) {
+      if (owned[n]) return;
+      segDecl += "var " + n + ";\n";
+      segSet += "  " + n + " = " + expr + ";\n";
+    }
+    segUse("seg", "__si"); segUse("segs", "__sn"); segUse("kind", "__sk");
+    segUse("sx", "__sx"); segUse("sy", "__sy"); segUse("sw", "__sw"); segUse("sh", "__sh");
+    segUse("sidx", "__sdx");
+
     var body =
       "var w = __io.w, h = __io.h, frame = __io.frame, time = __io.time;\n" +
       "var playStart = __io.playStart;\n" +
@@ -144,7 +170,7 @@ var PLShade = (function () {
       "    ceil = __b.ceil, round = __b.round, abs = __b.abs, sqrt = __b.sqrt,\n" +
       "    pow = __b.pow, min = __b.min, max = __b.max, clamp01 = __b.clamp01,\n" +
       "    hash = __b.hash, random = __b.random;\n" +
-      fsDecl + psDecl +
+      fsDecl + psDecl + segDecl +
       "var __r = 0, __g = 0, __b2 = 0;\n" +
       "function emit(r, g, b) { __r = __cb(r); __g = __cb(g); __b2 = __cb(b); }\n" +
       "function emitBright(v) {\n" +
@@ -155,8 +181,19 @@ var PLShade = (function () {
       "if (typeof shade !== 'function')\n" +
       "  throw new Error('script must define a function named shade');\n" +
       fsLoad +
+      "var __sg = __io.sg, __sn = __sg ? __sg.length : 1, __si = 0;\n" +
       "for (var idx = 0; idx < w * h; idx++) {\n" +
       "  var x = idx % w, y = (idx - x) / w;\n" +
+      "  var __sk, __sx, __sy, __sw, __sh, __sdx;\n" +
+      "  if (__sg) {\n" +
+      "    while (__si < __sn - 1 && idx >= __sg[__si + 1].f) __si++;\n" +
+      "    var __s = __sg[__si];\n" +
+      "    __sk = __s.k; __sw = __s.w; __sh = __s.h; __sdx = idx - __s.f;\n" +
+      "    __sx = __sw === 0 ? 0 : __sdx % __sw; __sy = __sw === 0 ? 0 : Math.floor(__sdx / __sw);\n" +
+      "  } else {\n" +
+      "    __sk = h > 1 ? 2 : 0; __sw = w; __sh = h; __sdx = idx; __sx = x; __sy = y;\n" +
+      "  }\n" +
+      segSet +
       psLoad +
       "  __r = 0; __g = 0; __b2 = 0;\n" +
       "  shade(x, y, idx, frame, base, params);\n" +
@@ -189,7 +226,10 @@ var PLShade = (function () {
         playStart = (Math.random() * 0x7fffffff) | 0;
       },
 
-      // Render one frame. opts: { w, h, frame, time, base:{r,g,b}, params }.
+      // Render one frame. opts: { w, h, frame, time, base:{r,g,b}, params,
+      // playStart?, segments? }. segments is the array GET /api/form returns:
+      // [{kind:"strip"|"ring"|"matrix", w, h, first}, ...]; missing or empty
+      // means one segment over the whole grid.
       // Returns a flat [r,g,b,r,g,b,...] array of length w*h*3.
       render: function (opts) {
         var w = opts.w | 0, h = opts.h | 0;
@@ -210,7 +250,19 @@ var PLShade = (function () {
           params[pp.name] = (typeof ov === "number") ? ov : pp.def;
         }
         var base = opts.base || { r: 128, g: 128, b: 128 };
+        var sg = null;
+        if (opts.segments && opts.segments.length) {
+          sg = [];
+          for (var u = 0; u < opts.segments.length; u++) {
+            var sgm = opts.segments[u];
+            sg.push({
+              k: sgm.kind === "ring" ? 1 : (sgm.kind === "matrix" ? 2 : 0),
+              w: sgm.w | 0, h: sgm.h | 0, f: sgm.first | 0,
+            });
+          }
+        }
         var io = {
+          sg: sg,
           w: w, h: h, frame: opts.frame | 0, time: +(opts.time || 0),
           playStart: (typeof opts.playStart === "number") ? opts.playStart : playStart,
           base: { r: base.r | 0, g: base.g | 0, b: base.b | 0 },
