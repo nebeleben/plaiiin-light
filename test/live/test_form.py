@@ -215,6 +215,7 @@ def test_a_lamp_without_a_form_is_one_strip(lamp, count):
     if f["custom"]:
         pytest.skip("the lamp already has a form")
     assert f["applied"] is False and f["name"] == "" and f["text"] == "", f
+    assert f["icon"] == ""
     assert f["count"] == count
     assert f["segments"] == [{"kind": "strip", "count": count, "w": count, "h": 1, "first": 0}]
     assert info(lamp)["customForm"] is False
@@ -263,6 +264,28 @@ def test_bad_text_is_refused_and_stores_nothing(lamp, count, text, line, message
         assert r.json() == {"error": message, "line": line}, r.text
     assert put.json() == check.json()
     assert form(lamp) == stored
+
+
+ICON = ["M12 3V21", "M4.2 7.5L19.8 16.5", "M19.8 7.5l-15.6 9a1 1 0 01.5.5"]
+
+
+def test_a_form_carries_its_icon(lamp, count):
+    text = form_a(count) + "".join(f"icon {p}\n" for p in ICON)
+    assert put_form(lamp, text).status_code == 200
+    f = form(lamp)
+    assert f["icon"] == " ".join(ICON) and f["text"] == text
+    assert put_form(lamp, form_a(count)).status_code == 200
+    assert form(lamp)["icon"] == ""
+
+
+def test_a_bad_icon_is_refused_with_its_line(lamp, count):
+    before = form(lamp)
+    text = form_a(count) + "icon M1 1\nicon 5 5\n"
+    line = text.count("\n")
+    for r in (put_form(lamp, text), raw(lamp, "POST", "/api/form/check", text)):
+        assert r.status_code == 400
+        assert r.json() == {"error": "icon line must start with a command", "line": line}
+    assert form(lamp) == before
 
 
 def test_check_answers_the_segments_and_stores_nothing(lamp, count):

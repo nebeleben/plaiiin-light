@@ -3617,6 +3617,9 @@
           "note": {
             "type": "string"
           },
+          "icon": {
+            "type": "string"
+          },
           "segments": {
             "type": "array",
             "items": {
@@ -3632,6 +3635,7 @@
           "count",
           "text",
           "note",
+          "icon",
           "segments"
         ]
       },

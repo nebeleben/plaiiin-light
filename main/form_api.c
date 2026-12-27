@@ -97,11 +97,21 @@ static esp_err_t form_get_handler(httpd_req_t *req)
     if (f) {
         char *text = malloc(FORM_MAX_TEXT + 1);
         if (!text) { cJSON_Delete(o); return send_json(req, "500 Internal Server Error", NULL); }
-        lamp_form_text(text, FORM_MAX_TEXT + 1);
+        char *icon = malloc(FORM_MAX_ICON + 1);
+        if (!icon) { free(text); cJSON_Delete(o); return send_json(req, "500 Internal Server Error", NULL); }
+        size_t tlen = lamp_form_text(text, FORM_MAX_TEXT + 1);
+        icon[0] = 0;
+#ifdef LAMPOS_FORM_STRIP   /* the parser is linked in the strip build only; no stored form elsewhere */
+        if (form_text_icon(text, tlen, icon, FORM_MAX_ICON + 1) == 0) icon[0] = 0;
+#else
+        (void)tlen;
+#endif
         cJSON_AddStringToObject(o, "name", f->name);
         cJSON_AddNumberToObject(o, "count", f->count);
         cJSON_AddStringToObject(o, "text", text);
         cJSON_AddStringToObject(o, "note", f->note);
+        cJSON_AddStringToObject(o, "icon", icon);
+        free(icon);
         free(text);
         cJSON *segs = segments_json(f);
         if (segs) cJSON_AddItemToObject(o, "segments", segs);
@@ -112,6 +122,7 @@ static esp_err_t form_get_handler(httpd_req_t *req)
         cJSON_AddNumberToObject(o, "count", led_control_get_count());
         cJSON_AddStringToObject(o, "text", "");
         cJSON_AddStringToObject(o, "note", "");
+        cJSON_AddStringToObject(o, "icon", "");
         cJSON *segs = cJSON_CreateArray();
         if (segs) {
             add_segment(segs, h > 1 ? "matrix" : "strip", w * h, w, h, 0);
