@@ -885,6 +885,349 @@
      }
     ]
    }
+  },
+  {
+   "id": "icon-star",
+   "text": "name A\nstrip 5\nicon M12 3V21\nicon M4.2 7.5L19.8 16.5\nicon M19.8 7.5L4.2 16.5\n",
+   "form": {
+    "name": "A",
+    "note": "",
+    "count": 5,
+    "segments": [
+     {
+      "kind": "strip",
+      "w": 5,
+      "h": 1,
+      "first": 0,
+      "reversed": false,
+      "top": 0,
+      "corner": "top-left",
+      "zigzag": false,
+      "columns": false
+     }
+    ],
+    "icon": "M12 3V21 M4.2 7.5L19.8 16.5 M19.8 7.5L4.2 16.5"
+   }
+  },
+  {
+   "id": "icon-compact",
+   "text": "name A\nstrip 5\nicon M12 2l3-4.5.5-1a1 1 0 01.5.5z\n",
+   "form": {
+    "name": "A",
+    "note": "",
+    "count": 5,
+    "segments": [
+     {
+      "kind": "strip",
+      "w": 5,
+      "h": 1,
+      "first": 0,
+      "reversed": false,
+      "top": 0,
+      "corner": "top-left",
+      "zigzag": false,
+      "columns": false
+     }
+    ],
+    "icon": "M12 2l3-4.5.5-1a1 1 0 01.5.5z"
+   }
+  },
+  {
+   "id": "icon-separators",
+   "text": "name A\nstrip 5\nicon\tM1,2 \t L3,4\t\n",
+   "form": {
+    "name": "A",
+    "note": "",
+    "count": 5,
+    "segments": [
+     {
+      "kind": "strip",
+      "w": 5,
+      "h": 1,
+      "first": 0,
+      "reversed": false,
+      "top": 0,
+      "corner": "top-left",
+      "zigzag": false,
+      "columns": false
+     }
+    ],
+    "icon": "M1,2 \t L3,4"
+   }
+  },
+  {
+   "id": "icon-empty-line",
+   "text": "name A\nstrip 5\nicon\nicon M1 1h0\nicon   \n",
+   "form": {
+    "name": "A",
+    "note": "",
+    "count": 5,
+    "segments": [
+     {
+      "kind": "strip",
+      "w": 5,
+      "h": 1,
+      "first": 0,
+      "reversed": false,
+      "top": 0,
+      "corner": "top-left",
+      "zigzag": false,
+      "columns": false
+     }
+    ],
+    "icon": "M1 1h0"
+   }
+  },
+  {
+   "id": "icon-continued",
+   "text": "name A\nstrip 5\nicon M1 1\nicon l5 5\n",
+   "form": {
+    "name": "A",
+    "note": "",
+    "count": 5,
+    "segments": [
+     {
+      "kind": "strip",
+      "w": 5,
+      "h": 1,
+      "first": 0,
+      "reversed": false,
+      "top": 0,
+      "corner": "top-left",
+      "zigzag": false,
+      "columns": false
+     }
+    ],
+    "icon": "M1 1 l5 5"
+   }
+  },
+  {
+   "id": "icon-before-name",
+   "text": "icon M1 1h0\nname A\nstrip 5\n",
+   "form": {
+    "name": "A",
+    "note": "",
+    "count": 5,
+    "segments": [
+     {
+      "kind": "strip",
+      "w": 5,
+      "h": 1,
+      "first": 0,
+      "reversed": false,
+      "top": 0,
+      "corner": "top-left",
+      "zigzag": false,
+      "columns": false
+     }
+    ],
+    "icon": "M1 1h0"
+   }
+  },
+  {
+   "id": "icon-groups",
+   "text": "name A\nstrip 5\nicon M1 2 3 4 5 6C1 2 3 4 5 6 7 8 9 10 11 12Z\n",
+   "form": {
+    "name": "A",
+    "note": "",
+    "count": 5,
+    "segments": [
+     {
+      "kind": "strip",
+      "w": 5,
+      "h": 1,
+      "first": 0,
+      "reversed": false,
+      "top": 0,
+      "corner": "top-left",
+      "zigzag": false,
+      "columns": false
+     }
+    ],
+    "icon": "M1 2 3 4 5 6C1 2 3 4 5 6 7 8 9 10 11 12Z"
+   }
+  },
+  {
+   "id": "icon-number-forms",
+   "text": "name A\nstrip 5\nicon M+1 5.l.5-.5 999.9-999\n",
+   "form": {
+    "name": "A",
+    "note": "",
+    "count": 5,
+    "segments": [
+     {
+      "kind": "strip",
+      "w": 5,
+      "h": 1,
+      "first": 0,
+      "reversed": false,
+      "top": 0,
+      "corner": "top-left",
+      "zigzag": false,
+      "columns": false
+     }
+    ],
+    "icon": "M+1 5.l.5-.5 999.9-999"
+   }
+  },
+  {
+   "id": "icon-max",
+   "text": "name A\nstrip 5\nicon M0 0h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1\n",
+   "form": {
+    "name": "A",
+    "note": "",
+    "count": 5,
+    "segments": [
+     {
+      "kind": "strip",
+      "w": 5,
+      "h": 1,
+      "first": 0,
+      "reversed": false,
+      "top": 0,
+      "corner": "top-left",
+      "zigzag": false,
+      "columns": false
+     }
+    ],
+    "icon": "M0 0h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1"
+   }
+  },
+  {
+   "id": "icon-too-long",
+   "text": "name A\nstrip 5\nicon M0 0h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1\n",
+   "error": {
+    "line": 3,
+    "message": "icon is longer than 600 bytes"
+   }
+  },
+  {
+   "id": "icon-too-long-joined",
+   "text": "name A\nstrip 5\nicon M0 0h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1h1\nicon h1h1\n",
+   "error": {
+    "line": 4,
+    "message": "icon is longer than 600 bytes"
+   }
+  },
+  {
+   "id": "icon-no-command",
+   "text": "name A\nstrip 5\nicon 12 3\n",
+   "error": {
+    "line": 3,
+    "message": "icon line must start with a command"
+   }
+  },
+  {
+   "id": "icon-second-line-no-command",
+   "text": "name A\nstrip 5\nicon M1 1\nicon 5 5\n",
+   "error": {
+    "line": 4,
+    "message": "icon line must start with a command"
+   }
+  },
+  {
+   "id": "icon-not-move",
+   "text": "name A\nstrip 5\nicon L5 5\n",
+   "error": {
+    "line": 3,
+    "message": "icon must start with M"
+   }
+  },
+  {
+   "id": "icon-first-unknown",
+   "text": "name A\nstrip 5\nicon X1 1\n",
+   "error": {
+    "line": 3,
+    "message": "icon: unknown command 'X'"
+   }
+  },
+  {
+   "id": "icon-unknown-command",
+   "text": "name A\nstrip 5\nicon M1 1X5\n",
+   "error": {
+    "line": 3,
+    "message": "icon: unknown command 'X'"
+   }
+  },
+  {
+   "id": "icon-exponent",
+   "text": "name A\nstrip 5\nicon M1e2 3\n",
+   "error": {
+    "line": 3,
+    "message": "icon: unknown command 'e'"
+   }
+  },
+  {
+   "id": "icon-bad-number",
+   "text": "name A\nstrip 5\nicon M1 -\n",
+   "error": {
+    "line": 3,
+    "message": "icon: bad number"
+   }
+  },
+  {
+   "id": "icon-bad-number-dot",
+   "text": "name A\nstrip 5\nicon M1 .\n",
+   "error": {
+    "line": 3,
+    "message": "icon: bad number"
+   }
+  },
+  {
+   "id": "icon-bad-byte",
+   "text": "name A\nstrip 5\nicon M1 #\n",
+   "error": {
+    "line": 3,
+    "message": "icon: bad number"
+   }
+  },
+  {
+   "id": "icon-count",
+   "text": "name A\nstrip 5\nicon M1 2L3\n",
+   "error": {
+    "line": 3,
+    "message": "icon: wrong number count for 'L'"
+   }
+  },
+  {
+   "id": "icon-count-none",
+   "text": "name A\nstrip 5\nicon M1 2L\n",
+   "error": {
+    "line": 3,
+    "message": "icon: wrong number count for 'L'"
+   }
+  },
+  {
+   "id": "icon-count-before-letter",
+   "text": "name A\nstrip 5\nicon M1L2 3\n",
+   "error": {
+    "line": 3,
+    "message": "icon: wrong number count for 'M'"
+   }
+  },
+  {
+   "id": "icon-arc-flag",
+   "text": "name A\nstrip 5\nicon M1 1A1 1 0 2 0 5 5\n",
+   "error": {
+    "line": 3,
+    "message": "icon: arc flag must be 0 or 1"
+   }
+  },
+  {
+   "id": "icon-range",
+   "text": "name A\nstrip 5\nicon M1000 0\n",
+   "error": {
+    "line": 3,
+    "message": "icon: number out of range"
+   }
+  },
+  {
+   "id": "icon-z-numbers",
+   "text": "name A\nstrip 5\nicon M1 1Z5\n",
+   "error": {
+    "line": 3,
+    "message": "icon: Z takes no numbers"
+   }
   }
  ]
 }

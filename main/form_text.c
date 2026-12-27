@@ -59,6 +59,68 @@ static bool parse_num(span_t w, long *v)
     return true;
 }
 
+static bool is_digit(char c) { return c >= '0' && c <= '9'; }
+static bool is_letter(char c) { return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'); }
+
+/* Numbers per group of an icon path command, -1 for a letter that is not one. */
+static int icon_arity(char c)
+{
+    switch (c) {
+    case 'M': case 'm': case 'L': case 'l': case 'T': case 't': return 2;
+    case 'H': case 'h': case 'V': case 'v': return 1;
+    case 'C': case 'c': return 6;
+    case 'S': case 's': case 'Q': case 'q': return 4;
+    case 'A': case 'a': return 7;
+    case 'Z': case 'z': return 0;
+    default: return -1;
+    }
+}
+
+/* Checks the path data of one non-empty icon line; first: the first icon line, which
+ * must start with a move. false: err holds the message. FormIconPath.swift mirrors it. */
+static bool icon_line_ok(span_t d, bool first, char *err, size_t err_size)
+{
+#define BAD(...) do { if (err_size) snprintf(err, err_size, __VA_ARGS__); return false; } while (0)
+    if (!is_letter(d.p[0])) BAD("icon line must start with a command");
+    char cmd = 0;     /* the current command as written */
+    int per = 0;      /* its numbers per group */
+    size_t got = 0;   /* numbers read since it */
+    size_t i = 0;
+    for (;;) {
+        while (i < d.n && (is_blank(d.p[i]) || d.p[i] == ',')) i++;
+        bool end = i == d.n;
+        char c = end ? 0 : d.p[i];
+        if (end || is_letter(c)) {
+            if (!end && icon_arity(c) < 0) BAD("icon: unknown command '%c'", c);
+            if (per && (!got || got % (size_t)per)) BAD("icon: wrong number count for '%c'", cmd);
+            if (end) return true;
+            if (!cmd && first && c != 'M' && c != 'm') BAD("icon must start with M");
+            cmd = c;
+            per = icon_arity(c);
+            got = 0;
+            i++;
+        } else if (!per) {
+            BAD("icon: Z takes no numbers");
+        } else if (per == 7 && (got % 7 == 3 || got % 7 == 4)) {
+            if (c != '0' && c != '1') BAD("icon: arc flag must be 0 or 1");
+            i++;
+            got++;
+        } else {
+            bool digit = false;
+            long whole = 0;
+            if (d.p[i] == '+' || d.p[i] == '-') i++;
+            for (; i < d.n && is_digit(d.p[i]); i++, digit = true)
+                if (whole < 1000) whole = whole * 10 + (d.p[i] - '0');
+            if (i < d.n && d.p[i] == '.')
+                for (i++; i < d.n && is_digit(d.p[i]); i++) digit = true;
+            if (!digit) BAD("icon: bad number");
+            if (whole > 999) BAD("icon: number out of range");
+            got++;
+        }
+    }
+#undef BAD
+}
+
 /* Length of the well-formed UTF-8 sequence at p (n bytes left), 0 when it is not one:
  * a stray continuation byte, an overlong form, a surrogate, a code point above
  * U+10FFFF or a sequence cut short. */
@@ -103,6 +165,18 @@ static int first_bad_line(const char *text, size_t len)
     return 0;
 }
 
+/* The line that starts at *pos, without its LF, a CR before it and the blanks at both
+ * ends; *pos moves past the LF. */
+static span_t next_line(const char *text, size_t len, size_t *pos)
+{
+    size_t e = *pos;
+    while (e < len && text[e] != '\n') e++;
+    span_t line = {text + *pos, e - *pos};
+    *pos = e + 1;
+    if (line.n && line.p[line.n - 1] == '\r') line.n--;
+    return trim(line);
+}
+
 static void fail(int *err_line, char *err, size_t err_size, int line, const char *fmt, span_t w)
 {
     *err_line = line;
@@ -124,22 +198,18 @@ bool form_text_parse(const char *text, size_t len, lamp_form_t *out,
     memset(out, 0, sizeof *out);
     bool have_name = false;
     size_t note_len = 0;
+    size_t icon_len = 0;   /* only the length: form_text_icon gives the icon itself */
 
     size_t pos = 0;
     int line_no = 0;
     while (pos < len) {
         line_no++;
-        size_t e = pos;
-        while (e < len && text[e] != '\n') e++;
-        span_t line = {text + pos, e - pos};
-        pos = e + 1;
-        if (line.n && line.p[line.n - 1] == '\r') line.n--;
-        line = trim(line);
+        span_t line = next_line(text, len, &pos);
         if (!line.n || line.p[0] == '#') continue;
 
         span_t rest = line;
         span_t kw = next_word(&rest);
-        span_t arg = trim(rest);   /* name and note: the rest of the line */
+        span_t arg = trim(rest);   /* name, note and icon: the rest of the line */
 
         if (word_is(kw, "name")) {
             if (!arg.n) FAIL(line_no, "name needs a text");
@@ -156,6 +226,15 @@ bool form_text_parse(const char *text, size_t len, lamp_form_t *out,
             memcpy(out->note + note_len, arg.p, arg.n);
             note_len += arg.n;
             out->note[note_len] = 0;
+        } else if (word_is(kw, "icon")) {
+            if (!arg.n) continue;
+            size_t add = arg.n + (icon_len ? 1 : 0);
+            if (icon_len + add > FORM_MAX_ICON) FAIL(line_no, "icon is longer than %d bytes", FORM_MAX_ICON);
+            if (!icon_line_ok(arg, !icon_len, err, err_size)) {
+                *err_line = line_no;
+                return false;
+            }
+            icon_len += add;
         } else if (word_is(kw, "strip") || word_is(kw, "ring") || word_is(kw, "matrix")) {
             uint8_t kind = word_is(kw, "strip") ? FORM_KIND_STRIP
                          : word_is(kw, "ring")  ? FORM_KIND_RING : FORM_KIND_MATRIX;
@@ -215,6 +294,24 @@ bool form_text_parse(const char *text, size_t len, lamp_form_t *out,
     return true;
 #undef FAIL
 #undef FAILW
+}
+
+size_t form_text_icon(const char *text, size_t len, char *out, size_t max)
+{
+    if (!max) return 0;
+    size_t n = 0;
+    for (size_t pos = 0; pos < len;) {
+        span_t rest = next_line(text, len, &pos);
+        if (!word_is(next_word(&rest), "icon")) continue;
+        span_t arg = trim(rest);
+        if (!arg.n) continue;
+        if (n && n < max - 1) out[n++] = ' ';
+        size_t k = arg.n < max - 1 - n ? arg.n : max - 1 - n;
+        memcpy(out + n, arg.p, k);
+        n += k;
+    }
+    out[n] = 0;
+    return n;
 }
 
 /* snprintf that appends at *len and never writes past max. */
