@@ -10,6 +10,7 @@
 #include "wormhole.h"
 #include "swarm.h"          // PlanV3 V2.5 Task 2 — swarm_notify_state() on play success
 #include "scene_run.h"      // a manual change ends a running timed scene
+#include "light_api.h"      // light_api_play / light_api_step_effect: play means js mode
 #include "cJSON.h"
 #include <stdbool.h>
 
@@ -810,7 +811,7 @@ static esp_err_t play_handler(httpd_req_t *req)
         if (fp) fps = atoi(fp + 1);
     }
 
-    esp_err_t err = js_api_play(name, fps);
+    esp_err_t err = light_api_play(name, fps);
     if (err == ESP_ERR_NOT_FOUND) return send_err_json(req, 404, "script not found");
     if (err != ESP_OK) return send_err_json(req, 500, "play failed");
 
@@ -1034,7 +1035,7 @@ static esp_err_t play_next_handler(httpd_req_t *req)
 {
     if (pairing_http_check(req, PL_ROLE_USER) != ESP_OK) return ESP_FAIL;
     char chosen[64] = {0};
-    esp_err_t err = js_api_play_next(chosen, sizeof(chosen));
+    esp_err_t err = light_api_step_effect(+1, chosen, sizeof(chosen));
     if (err == ESP_ERR_NOT_FOUND) return send_err_json(req, 404, "no scripts on device");
     if (err != ESP_OK) return send_err_json(req, 500, "advance failed");
     httpd_resp_set_type(req, "application/json");
@@ -1049,7 +1050,7 @@ static esp_err_t play_prev_handler(httpd_req_t *req)
 {
     if (pairing_http_check(req, PL_ROLE_USER) != ESP_OK) return ESP_FAIL;
     char chosen[64] = {0};
-    esp_err_t err = js_api_play_prev(chosen, sizeof(chosen));
+    esp_err_t err = light_api_step_effect(-1, chosen, sizeof(chosen));
     if (err == ESP_ERR_NOT_FOUND) return send_err_json(req, 404, "no scripts on device");
     if (err != ESP_OK) return send_err_json(req, 500, "advance failed");
     httpd_resp_set_type(req, "application/json");

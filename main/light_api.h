@@ -30,6 +30,14 @@ void light_api_apply_brightness(uint8_t value);
 void light_api_init(void);
 /// 0 = ok, -1 = unknown mode string. Accepts "api" / "js" / "frame" / "stream".
 int  light_api_apply_mode(const char *mode);
+/// An effect a user asks for by name, over any transport: it plays, or is
+/// selected while the lamp is off, and the lamp is in js mode from then on, so
+/// that it reports the effect, stops it when it goes off and starts it when it
+/// comes on. An unknown name changes nothing (ESP_ERR_NOT_FOUND).
+esp_err_t light_api_play(const char *name, int fps);
+/// The same for the next (`direction` > 0) or previous effect in the list;
+/// its name goes into `out_name`.
+esp_err_t light_api_step_effect(int direction, char *out_name, size_t out_len);
 /// Current effective mode string ("api" | "js" | "frame" | "stream") for
 /// status reporting — "stream" while a WS session owns the lamp, else the
 /// persisted mode. Always NUL-terminates `out`.

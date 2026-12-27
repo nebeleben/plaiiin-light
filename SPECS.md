@@ -627,8 +627,8 @@ All pages share a consistent theme with day/night mode toggle (persisted in brow
 | `/api/js/{name}` | DELETE | Remove a saved script |
 | `/api/js/{name}/params` | GET | `{items:[{name,min,max,value,type,description}]}` — declared `@param` tunes |
 | `/api/js/{name}/params` | PUT | `{name:value, …}` — update tune values |
-| `/api/play` | POST | `{"file":"<name>","fps":<n>}` — Load + run script at FPS |
-| `/api/play/next` `/api/play/prev` | POST | Cycle to the next/previous saved script |
+| `/api/play` | POST | `{"file":"<name>","fps":<n>}` — Load + run script at FPS; switches to js mode. While off it only selects the script, which starts at power-on |
+| `/api/play/next` `/api/play/prev` | POST | Cycle to the next/previous saved script; switches to js mode |
 | `/api/stop` | POST | Stop JS playback |
 | `/api/pair` | GET | `{"mode":"paired"\|"unpaired"}` (no auth) |
 | `/api/pair` | POST | Claim the lamp (unpaired) or rotate the token (paired) → `{mode,token}` |

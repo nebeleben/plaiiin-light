@@ -487,7 +487,7 @@ static int access_current(uint16_t conn, uint16_t attr,
         // Write a script name → load + play it.
         char name[64] = {0};
         if (copy_mbuf_str(ctxt->om, name, sizeof(name)) != 0) return BLE_ATT_ERR_UNLIKELY;
-        if (js_api_play(name, JS_DEFAULT_FPS) != ESP_OK) return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
+        if (light_api_play(name, JS_DEFAULT_FPS) != ESP_OK) return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
         notify_str(s_h_current, name);
         return 0;
     }
@@ -505,9 +505,7 @@ static int access_play_step(uint16_t conn, uint16_t attr,
     if (ctxt->op != BLE_GATT_ACCESS_OP_WRITE_CHR) return BLE_ATT_ERR_REQ_NOT_SUPPORTED;
     int direction = (int)(intptr_t)arg;
     char chosen[64] = {0};
-    esp_err_t err = (direction > 0)
-                    ? js_api_play_next(chosen, sizeof(chosen))
-                    : js_api_play_prev(chosen, sizeof(chosen));
+    esp_err_t err = light_api_step_effect(direction, chosen, sizeof(chosen));
     if (err != ESP_OK) return BLE_ATT_ERR_UNLIKELY;
     notify_str(s_h_current, chosen);
     return 0;

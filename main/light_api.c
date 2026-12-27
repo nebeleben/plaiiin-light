@@ -332,6 +332,31 @@ static int apply_mode(const char *mode)
     return -1;
 }
 
+// js mode for an effect that was just asked for; nothing when the lamp is in
+// it. Called after the effect is chosen: switching first would start the
+// effect chosen before, and would switch for a name the lamp does not have.
+static void enter_js_mode(void)
+{
+    char mode[16] = {0};
+    light_api_get_mode(mode, sizeof(mode));
+    if (strcmp(mode, "js") != 0) light_api_apply_mode("js");
+}
+
+esp_err_t light_api_play(const char *name, int fps)
+{
+    esp_err_t err = js_api_play(name, fps);
+    if (err == ESP_OK) enter_js_mode();
+    return err;
+}
+
+esp_err_t light_api_step_effect(int direction, char *out_name, size_t out_len)
+{
+    esp_err_t err = direction > 0 ? js_api_play_next(out_name, out_len)
+                                  : js_api_play_prev(out_name, out_len);
+    if (err == ESP_OK) enter_js_mode();
+    return err;
+}
+
 void light_api_get_mode(char *out, size_t out_len)
 {
     // Mirrors the GET /api/mode "mode" field: a live WS session reports

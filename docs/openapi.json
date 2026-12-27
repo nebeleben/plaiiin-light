@@ -1919,7 +1919,7 @@
       "post": {
         "operationId": "playEffect",
         "summary": "Play effect",
-        "description": "Load and run an effect by name (switches to js mode). `fps` optional, defaults per effect. Role: user.",
+        "description": "Load and run an effect by name (switches to js mode). While the lamp is off the effect is only selected; it starts when the lamp is switched on. `fps` optional, defaults per effect. Role: user.",
         "tags": [
           "effects"
         ],
@@ -2003,7 +2003,7 @@
       "post": {
         "operationId": "playNext",
         "summary": "Next effect",
-        "description": "Advance alphabetically and play. Role: user.",
+        "description": "Advance alphabetically and play (switches to js mode). Role: user.",
         "tags": [
           "effects"
         ],
@@ -2028,7 +2028,7 @@
       "post": {
         "operationId": "playPrev",
         "summary": "Previous effect",
-        "description": "Step back alphabetically and play. Role: user.",
+        "description": "Step back alphabetically and play (switches to js mode). Role: user.",
         "tags": [
           "effects"
         ],

@@ -152,16 +152,10 @@ static void handle_message(const char *topic, const char *data, int data_len)
     } else if (strcmp(topic, s_topic_effect_next) == 0 ||
                strcmp(topic, s_topic_effect_prev) == 0) {
         // Payload ignored — these are momentary commands. Cycling effects means
-        // js mode, so switch in if we're not already there (covers color +
-        // stream); skip the redundant restart when already in js so the running
-        // effect doesn't blip.
+        // js mode (from colour, image and stream mode alike).
         bool fwd = (strcmp(topic, s_topic_effect_next) == 0);
-        char cur[16];
-        light_api_get_mode(cur, sizeof(cur));
-        if (strcmp(cur, "js") != 0) light_api_apply_mode("js");
         char chosen[64] = {0};
-        esp_err_t rc = fwd ? js_api_play_next(chosen, sizeof(chosen))
-                           : js_api_play_prev(chosen, sizeof(chosen));
+        esp_err_t rc = light_api_step_effect(fwd ? +1 : -1, chosen, sizeof(chosen));
         if (rc == ESP_OK) {
             ESP_LOGI(TAG, "Effect %s -> '%s' via MQTT", fwd ? "next" : "prev", chosen);
             // Unlike the cases above, stepping the playlist (js_api_play_next/prev)

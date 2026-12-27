@@ -101,13 +101,13 @@ static void on_short(void *arg, void *user_data)
         break;
     case BTN_NEXT: {
         char chosen[64] = {0};
-        esp_err_t err = js_api_play_next(chosen, sizeof(chosen));
+        esp_err_t err = light_api_step_effect(+1, chosen, sizeof(chosen));
         if (err != ESP_OK) ESP_LOGW(TAG, "next failed: %s", esp_err_to_name(err));
         break;
     }
     case BTN_PREV: {
         char chosen[64] = {0};
-        esp_err_t err = js_api_play_prev(chosen, sizeof(chosen));
+        esp_err_t err = light_api_step_effect(-1, chosen, sizeof(chosen));
         if (err != ESP_OK) ESP_LOGW(TAG, "prev failed: %s", esp_err_to_name(err));
         break;
     }
@@ -145,13 +145,9 @@ static void next_task(void *arg)
         int st = scene_api_activate_next(name, sizeof(name), &why);
         if (st) ESP_LOGW(TAG, "next scene failed: %d %s", st, why);
     } else {
-        // Stepping effects means js mode. From colour or image mode switch in
-        // first (as the MQTT "next" does), so the choice is what the lamp
+        // Stepping effects means js mode, so the choice is what the lamp
         // reports, what survives a power cycle and what a swarm follows.
-        char mode[16] = {0};
-        light_api_get_mode(mode, sizeof(mode));
-        if (strcmp(mode, "js") != 0) light_api_apply_mode("js");
-        esp_err_t err = js_api_play_next(name, sizeof(name));
+        esp_err_t err = light_api_step_effect(+1, name, sizeof(name));
         if (err != ESP_OK) ESP_LOGW(TAG, "next effect failed: %s", esp_err_to_name(err));
     }
     atomic_flag_clear(&s_next_busy);
