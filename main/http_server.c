@@ -169,7 +169,7 @@ static esp_err_t storage_info_handler(httpd_req_t *req)
 // gets back. All handlers run on the server's one task, and so do these notes
 // and /api/health that reads them: no lock.
 
-#define TIMED_MAX 128   // max_uri_handlers is 116
+#define TIMED_MAX 128   // max_uri_handlers is 117
 
 typedef struct {
     esp_err_t (*handler)(httpd_req_t *r);
@@ -747,7 +747,7 @@ httpd_handle_t http_server_start(void)
     // sites) once this cap is hit, so any future module adding routes
     // must re-total the whole registration call graph, not just its own
     // new handlers.
-    config.max_uri_handlers = 116;   // +2: GET/POST /api/ntp, +1: GET /ntp page, +1: GET /api/debug/writes, +4: /api/form (GET, PUT, DELETE, POST check)
+    config.max_uri_handlers = 117;   // +2: GET/POST /api/ntp, +1: GET /ntp page, +1: GET /api/debug/writes, +4: /api/form (GET, PUT, DELETE, POST check), +1: DELETE /api/frame
     config.uri_match_fn = httpd_uri_match_wildcard;
     // JS validation runs mjs_exec on the request thread — needs more stack than default 4 KB.
     config.stack_size = 16 * 1024;

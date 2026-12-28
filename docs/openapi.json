@@ -2156,6 +2156,29 @@
             "$ref": "#/components/responses/Error"
           }
         }
+      },
+      "delete": {
+        "operationId": "deleteFrame",
+        "summary": "Delete the stored frame",
+        "description": "Erases the stored frame; fine when there is none. A lamp that shows it (frame mode, on) goes back to its colour. Saved images are kept. Role: creator.",
+        "tags": [
+          "frames"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/api/images": {

@@ -91,6 +91,28 @@ def test_control_only_key(lamp):
         assert r.status_code == 403, r.text
 
 
+def test_deleting_the_frame_needs_the_images_permission(lamp):
+    held = lamp.get("/api/frame")
+    try:
+        if held.status_code != 200:
+            g = lamp.get("/api").json()
+            size = g["logicalW"] * g["logicalH"] * 3
+            assert post_raw(lamp, "/api/frame", lamp.admin_token, bytes(size)).status_code == 200
+        with ai_key(lamp, ["control", "effects", "scenes"]) as (tok, _):
+            r = lamp.delete("/api/frame", token=tok)
+            assert r.status_code == 403, r.text
+            assert lamp.get("/api/frame").status_code == 200
+        with ai_key(lamp, ["images"]) as (tok, _):
+            r = lamp.delete("/api/frame", token=tok)
+            assert r.status_code == 200, r.text
+            assert lamp.get("/api/frame").status_code == 404
+    finally:
+        if held.status_code == 200:
+            post_raw(lamp, "/api/frame", lamp.admin_token, held.content)
+        else:
+            lamp.delete("/api/frame")
+
+
 def test_effects_key_can_upload_and_delete(lamp):
     with ai_key(lamp, ["effects"]) as (tok, _):
         try:

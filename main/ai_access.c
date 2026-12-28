@@ -43,6 +43,7 @@ static const route_t k_routes[] = {
     {AI_M_DELETE, "/api/js/*",                    AI_PERM_EFFECTS},
     {AI_M_PUT,    "/api/js/*/params",             AI_PERM_EFFECTS},
     {AI_M_POST,   "/api/frame",                   AI_PERM_IMAGES},
+    {AI_M_DELETE, "/api/frame",                   AI_PERM_IMAGES},
     {AI_M_POST,   "/api/images",                  AI_PERM_IMAGES},
     {AI_M_POST,   "/api/images/*/show",           AI_PERM_IMAGES},
     {AI_M_POST,   "/api/images/*/label",          AI_PERM_IMAGES},

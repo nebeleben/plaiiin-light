@@ -79,6 +79,10 @@ def _post_frame(lamp, data):
                          headers={**_auth(lamp), "Content-Type": "application/octet-stream"})
 
 
+def _delete_frame(lamp):
+    return requests.delete(lamp.base + "/api/frame", headers=_auth(lamp), timeout=T)
+
+
 def _frame_held(lamp):
     r = _get(lamp, "/api/frame")
     return (r.status_code, r.content if r.status_code == 200 else None)
@@ -132,6 +136,8 @@ def clean(lamp):
     sweep()
     if frame[0] == 200:
         _post_frame(lamp, frame[1])
+    else:
+        _delete_frame(lamp)
 
 
 def test_a_scene_update_replaces_the_whole_scene(lamp, clean):
@@ -212,6 +218,41 @@ def test_a_frame_an_image_and_its_label_are_stored_whole(lamp, clean):
     assert _label(lamp, name, "").status_code == 200
     assert _images(lamp)[name] == ""
     assert _get(lamp, f"/api/images/{name}").content == _frame(lamp, 2), "the label left the image alone"
+
+
+def test_a_deleted_frame_is_gone_and_its_image_stays(lamp, clean):
+    assert _post_frame(lamp, _frame(lamp, 3)).status_code == 200
+    r = _save_image(lamp, "zz-test-kept")
+    assert r.status_code == 200, r.text
+    name = r.json()["name"]
+    r = _delete_frame(lamp)
+    assert r.status_code == 200 and r.json() == {"status": "ok"}, r.text
+    assert _frame_held(lamp) == (404, None)
+    assert _get(lamp, f"/api/images/{name}").content == _frame(lamp, 3), "the image is its own copy"
+    assert _delete_frame(lamp).status_code == 200      # nothing stored: still fine
+    assert _post_frame(lamp, _frame(lamp, 4)).status_code == 200
+    assert _frame_held(lamp) == (200, _frame(lamp, 4))
+
+
+def test_deleting_the_frame_a_lamp_shows_leaves_it_in_frame_mode(lamp, clean):
+    """The lamp goes back to its colour and stays in frame mode: the next
+    drawing shows at once."""
+    before = _get(lamp, "/api/state").json()
+    try:
+        assert _post_frame(lamp, _frame(lamp, 5)).status_code == 200
+        assert lamp.post("/api/mode", json={"mode": "frame"}).status_code == 200
+        assert lamp.post("/api/power", json={"on": True}).status_code == 200
+        assert _delete_frame(lamp).status_code == 200
+        s = _get(lamp, "/api/state").json()
+        assert s["mode"] == "frame" and s["on"] is True, s
+        assert _frame_held(lamp) == (404, None)
+        assert _post_frame(lamp, _frame(lamp, 6)).status_code == 200
+        assert _frame_held(lamp) == (200, _frame(lamp, 6))
+        h = _get(lamp, "/api/health").json()
+        assert h["safeBoot"] is False and h["resetReason"] != "panic", h
+    finally:
+        lamp.post("/api/mode", json={"mode": before["mode"]})
+        lamp.post("/api/power", json={"on": before["on"]})
 
 
 def test_a_failed_write_changes_nothing(lamp, clean):

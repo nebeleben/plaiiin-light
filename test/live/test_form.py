@@ -141,9 +141,10 @@ def test_other_builds_refuse_a_form(lamp):
 # ---------- the strip build ---------------------------------------------------
 
 
-def _restore(lamp, n, f, state, playing, had_segments):
-    """Puts the LED count, the form and the light back. Every step runs even
-    when an earlier one fails; returns what went wrong."""
+def _restore(lamp, n, f, state, playing, had_segments, drawing):
+    """Puts the LED count, the form, the drawing and the light back. Every step
+    runs even when an earlier one fails; returns what went wrong. `drawing` is
+    the stored drawing's bytes, None when the lamp had none."""
     problems = []
 
     def step(what, call):
@@ -172,6 +173,10 @@ def _restore(lamp, n, f, state, playing, had_segments):
         step("form", lambda: put_form(lamp, f["text"]))
     else:
         step("form", lambda: lamp.delete("/api/form"))
+    if drawing is None:
+        step("drawing", lambda: lamp.delete("/api/frame"))
+    else:
+        step("drawing", lambda: raw(lamp, "POST", "/api/frame", drawing))
     step("mode", lambda: lamp.post("/api/mode", json={"mode": state["mode"]}))
     if playing:
         step("effect", lambda: lamp.post("/api/play", json={"file": playing}))
@@ -205,8 +210,10 @@ def count(lamp):
         pytest.skip(f"the forms used here need {MIN_LEDS} LEDs, the lamp has {n}")
     state = lamp.get("/api/state").json()
     js = lamp.get("/api/js").json()
+    held = lamp.get("/api/frame")
+    drawing = held.content if held.status_code == 200 else None
     yield n
-    problems = _restore(lamp, n, f, state, js.get("playing"), "segments" in js["scripts"])
+    problems = _restore(lamp, n, f, state, js.get("playing"), "segments" in js["scripts"], drawing)
     assert not problems, f"the lamp was not left as found: {problems}"
 
 

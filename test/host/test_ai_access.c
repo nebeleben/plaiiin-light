@@ -35,6 +35,7 @@ int main(void)
     R(POST, "/api/js/validate", AI_PERM_EFFECTS);
     R(POST, "/api/js/compile", AI_PERM_EFFECTS);
     R(POST, "/api/frame", AI_PERM_IMAGES);
+    R(DELETE, "/api/frame", AI_PERM_IMAGES);
     R(POST, "/api/images", AI_PERM_IMAGES);
     R(POST, "/api/images/img-001/show", AI_PERM_IMAGES);
     R(POST, "/api/images/img-001/label", AI_PERM_IMAGES);

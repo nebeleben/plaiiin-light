@@ -78,7 +78,7 @@ carries a permission list chosen per key, plus two optional extras.
 |---|---|
 | `control` | `POST /api/power\|color\|brightness\|play\|play/next\|play/prev\|stop\|fade`, `PUT\|POST /api/mode`, `POST /api/scenes/<n>/activate` |
 | `effects` | `PUT\|DELETE /api/js/<n>`, `PUT /api/js/<n>/params`, `POST /api/js/validate`, `POST /api/js/compile` |
-| `images` | `POST /api/frame`, `POST /api/images`, `POST /api/images/<id>/show\|label`, `DELETE /api/images/<id>` |
+| `images` | `POST\|DELETE /api/frame`, `POST /api/images`, `POST /api/images/<id>/show\|label`, `DELETE /api/images/<id>` |
 | `scenes` | `PUT\|DELETE /api/scenes/<n>`, `POST /api/scenes/<n>/capture` (activate is `control`) |
 | `stream` | WebSocket `/ws` |
 | `ota` | `POST /api/ota` — the one admin action that can be granted |

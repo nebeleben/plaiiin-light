@@ -667,6 +667,25 @@ static esp_err_t frame_get_handler(httpd_req_t *req)
     return ESP_OK;
 }
 
+// DELETE /api/frame — erase the stored frame (creator+); fine when there is
+// none. A lamp that shows it goes back to its colour, which is what it shows
+// in frame mode without a frame after a restart.
+static esp_err_t frame_delete_handler(httpd_req_t *req)
+{
+    if (pairing_http_check(req, PL_ROLE_CREATOR) != ESP_OK) return ESP_FAIL;
+    frame_store_erase();
+    char mode[16] = {0};
+    get_persistent_mode(mode, sizeof(mode));
+    if (strcmp(mode, "frame") == 0 && led_control_is_on()
+        && ws_server_get_mode() != LAMP_MODE_STREAM) {
+        scene_run_user_change(SCENE_RUN_LOOK);
+        repaint_base_color();
+    }
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_sendstr(req, "{\"status\":\"ok\"}");
+    return ESP_OK;
+}
+
 // GET /api/brightness -> {"brightness":255}
 static esp_err_t brightness_get_handler(httpd_req_t *req)
 {
@@ -1743,7 +1762,7 @@ esp_err_t light_api_register(httpd_handle_t server)
     http_timed_register(server, &color);
 
     // PlanV3 V2.4 — draw-to-lamp. POST saves a drawn frame (creator+); GET
-    // reads it back for re-editing (user+).
+    // reads it back for re-editing (user+); DELETE erases it (creator+).
     httpd_uri_t frame_post = {
         .uri = "/api/frame",
         .method = HTTP_POST,
@@ -1757,6 +1776,13 @@ esp_err_t light_api_register(httpd_handle_t server)
         .handler = frame_get_handler
     };
     http_timed_register(server, &frame_get);
+
+    httpd_uri_t frame_delete = {
+        .uri = "/api/frame",
+        .method = HTTP_DELETE,
+        .handler = frame_delete_handler
+    };
+    http_timed_register(server, &frame_delete);
 
     httpd_uri_t brightness_get = {
         .uri = "/api/brightness",
