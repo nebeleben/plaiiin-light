@@ -416,7 +416,7 @@ byte (comment lines included).
 
 | Method | Path | Description |
 |---|---|---|
-| GET | `/api/form` | `{supported, custom, applied, name, count, text, note, segments:[{kind, count, w, h, first}]}`. Without a stored form `custom` and `applied` are false and there is one segment over the render grid. User role. |
+| GET | `/api/form` | `{supported, custom, applied, name, count, text, note, icon, segments:[{kind, count, w, h, first}]}`. `icon` is the form's own icon as SVG path data on a 24 x 24 box (its `icon` lines joined with one blank), `""` without one. Without a stored form `custom` and `applied` are false and there is one segment over the render grid. User role. |
 | PUT | `/api/form` | Body is the form text. Stores it and applies it. `?setCount=<n>` agrees to a new LED count; the lamp then restarts and the answer carries `restart:true`. Answers `{status, restart, segmentsEffect}`. 400 `{error, line}` for a bad text (`line` 0: about the whole text), 409 `{error:"count", current, new}` when the count differs and was not agreed, 409 `{error, build}` on other builds, 507 when the storage is full, 500 `{error:"save failed"}` when it could not be saved. Admin role. |
 | DELETE | `/api/form` | Removes the stored form. Also 200 when nothing was stored. 409 `{error, build}` on other builds, 500 `{error:"save failed"}` when the form could not be deleted. Admin role. |
 | POST | `/api/form/check` | Body is the form text. Parses it without storing: `{ok, name, count, note, segments}`, 400 `{error, line}`, or 409 `{error, build}` on other builds. User role. |

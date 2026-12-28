@@ -1228,6 +1228,22 @@
     "line": 3,
     "message": "icon: Z takes no numbers"
    }
+  },
+  {
+   "id": "icon-unknown-before-count",
+   "text": "name A\nstrip 5\nicon M1X\n",
+   "error": {
+    "line": 3,
+    "message": "icon: unknown command 'X'"
+   }
+  },
+  {
+   "id": "icon-move-after-empty-line",
+   "text": "name A\nstrip 5\nicon\nicon l1 1\n",
+   "error": {
+    "line": 4,
+    "message": "icon must start with M"
+   }
   }
  ]
 }
