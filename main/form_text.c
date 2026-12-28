@@ -165,15 +165,17 @@ static int first_bad_line(const char *text, size_t len)
     return 0;
 }
 
-/* The line that starts at *pos, without its LF, a CR before it and the blanks at both
- * ends; *pos moves past the LF. */
+/* The line that starts at *pos, without its LF, the CRs and blanks before it and the
+ * blanks at its start; *pos moves past the LF. Every CR at the end goes, not one: a
+ * field ending in a CR would lose it the next time a client writes the text. */
 static span_t next_line(const char *text, size_t len, size_t *pos)
 {
     size_t e = *pos;
     while (e < len && text[e] != '\n') e++;
     span_t line = {text + *pos, e - *pos};
     *pos = e + 1;
-    if (line.n && line.p[line.n - 1] == '\r') line.n--;
+    while (line.n && (line.p[line.n - 1] == '\r' || line.p[line.n - 1] == ' ' ||
+                      line.p[line.n - 1] == '\t')) line.n--;
     return trim(line);
 }
 

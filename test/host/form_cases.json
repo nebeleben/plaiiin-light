@@ -865,6 +865,73 @@
    }
   },
   {
+   "id": "cr-run-at-line-end",
+   "text": "name A\r\r\nstrip 1\r\r\r\nnote abc\r\r\n",
+   "form": {
+    "name": "A",
+    "note": "abc",
+    "count": 1,
+    "segments": [
+     {
+      "kind": "strip",
+      "w": 1,
+      "h": 1,
+      "first": 0,
+      "reversed": false,
+      "top": 0,
+      "corner": "top-left",
+      "zigzag": false,
+      "columns": false
+     }
+    ]
+   }
+  },
+  {
+   "id": "cr-and-blanks-at-line-end",
+   "text": "name A\r \r\nstrip 2 \r\t\r\nnote abc \r \r",
+   "form": {
+    "name": "A",
+    "note": "abc",
+    "count": 2,
+    "segments": [
+     {
+      "kind": "strip",
+      "w": 2,
+      "h": 1,
+      "first": 0,
+      "reversed": false,
+      "top": 0,
+      "corner": "top-left",
+      "zigzag": false,
+      "columns": false
+     }
+    ]
+   }
+  },
+  {
+   "id": "cr-run-after-icon",
+   "text": "name A\nstrip 5\nicon M5 5h0\r\r\nicon\r\r\n",
+   "form": {
+    "name": "A",
+    "note": "",
+    "count": 5,
+    "segments": [
+     {
+      "kind": "strip",
+      "w": 5,
+      "h": 1,
+      "first": 0,
+      "reversed": false,
+      "top": 0,
+      "corner": "top-left",
+      "zigzag": false,
+      "columns": false
+     }
+    ],
+    "icon": "M5 5h0"
+   }
+  },
+  {
    "id": "tab-in-note",
    "text": "name A\nstrip 1\nnote a\tb\n",
    "form": {

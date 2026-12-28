@@ -41,7 +41,9 @@ bool form_text_parse(const char *text, size_t len, lamp_form_t *out,
                      int *err_line, char *err, size_t err_size);
 
 /* The icon of a text that parses: the path data of its icon lines joined with one blank,
- * cut at max - 1 and NUL-terminated. Returns the length written, 0 without an icon. */
+ * cut at max - 1 and NUL-terminated. Returns the length written, 0 without an icon. A cut
+ * (only with max below FORM_MAX_ICON + 1) falls anywhere, also inside a number or right
+ * after a joining blank. */
 size_t form_text_icon(const char *text, size_t len, char *out, size_t max);
 
 /* The AI text for a form. Returns the length written (without NUL). */
