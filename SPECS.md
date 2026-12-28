@@ -621,6 +621,7 @@ All pages share a consistent theme with day/night mode toggle (persisted in brow
 | `/api/mode` | POST | `{"mode": "stream/api/js/frame"}` — Switch lamp mode |
 | `/api/frame` | POST | Raw RGB body, `logicalW*logicalH*3` bytes (creator+) — save + display a drawn frame |
 | `/api/frame` | GET | Raw RGB body + `X-Frame-W`/`X-Frame-H` headers (user+) — read back the stored frame |
+| `/api/frame` | DELETE | Erase the stored frame (creator+); fine when there is none. A lamp showing it goes back to its colour |
 | `/api/js` | GET | `{scripts:[...], playing:<name>\|null}` |
 | `/api/js/{name}` | GET | Raw JS (`shade()`) source |
 | `/api/js/{name}` | PUT | Save script (compiled to bytecode before write; errors surface here) |
@@ -637,9 +638,9 @@ All pages share a consistent theme with day/night mode toggle (persisted in brow
 | `/api/ai/key` | GET/PUT/DELETE | AI key presence (`{hasKey,len}`) / set / clear (raw key never returned) |
 | `/api/form-prompt` | GET/PUT/DELETE | Per-lamp form descriptor injected into AI compose prompts |
 | `/api/form` | GET | `{supported, custom, applied, name, count, text, note, icon, segments}` — the lamp's custom form (user) |
-| `/api/form` | PUT | body = form text, `?setCount=<n>` agrees to a new LED count — store and apply a form; `strip` build only (admin). 400 `{error,line}` for a bad text — also `invalid character` for invalid UTF-8, NUL or a control other than tab/CR/LF anywhere in it; 409 count not agreed or other build; 507 storage full |
-| `/api/form` | DELETE | Remove the form (admin) |
-| `/api/form/check` | POST | body = form text — parse without storing (user); same 400 errors as PUT |
+| `/api/form` | PUT | body = form text, `?setCount=<n>` agrees to a new LED count — store and apply a form; `strip` build only (admin). 400 `{error,line}` for a bad text — also `invalid character` for invalid UTF-8, NUL, DEL or a control other than tab/CR/LF anywhere in it; 409 count not agreed or other build; 507 storage full; 500 when the form could not be stored or applied |
+| `/api/form` | DELETE | Remove the form (admin); the lamp keeps its LED count. Fine when there is none; 409 on another build; 500 when it could not be removed |
+| `/api/form/check` | POST | body = form text — parse without storing (user); same 400 errors as PUT, 409 on another build |
 | `/api/buttons` | GET | `{single, active, pwrPin, nextPin, prevPin}` — hardware-button settings (user) |
 | `/api/buttons` | PUT | `{"single":bool}` — switch single-button control on/off, applied live (admin) |
 | `/api/ntp` | GET | `{enabled, server, synced, lastSyncAgeS, now}` — time-sync (NTP) settings and state (user) |

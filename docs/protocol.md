@@ -362,6 +362,7 @@ panel — the drawn frame stays on screen.
 |---|---|---|
 | POST | `/api/frame` | Raw `application/octet-stream` body, **exactly** `logicalW * logicalH * 3` bytes — row-major RGB over the **logical** grid (pixel-group tiling, rotation, and serpentine wiring are applied by the firmware, not the client). Requires **creator** role or above. |
 | GET  | `/api/frame` | `application/octet-stream` — the stored frame in the same raw layout, with `X-Frame-W` / `X-Frame-H` response headers giving its width/height. Requires **user** role or above. |
+| DELETE | `/api/frame` | Erases the stored frame; `{"status":"ok"}`, also when there is none. A lamp that shows it (frame mode, on) goes back to its colour; saved images are kept. Requires **creator** role or above. |
 
 `POST /api/frame`:
 - Wrong body length → `400` with
@@ -412,7 +413,9 @@ Firmware older than forms answers 404 on every `/api/form` route. The text is
 at most 2048 bytes of UTF-8 text: a text holding invalid UTF-8, a NUL, a control
 character other than tab, CR and LF, or DEL is refused as a whole with
 400 `{"error":"invalid character","line":N}`, N the line of the first such
-byte (comment lines included).
+byte (comment lines included). A line ends at its LF; the CRs and blanks
+before it belong to the line end and are dropped, so a text with CRLF line
+ends reads the same as one with LF.
 
 | Method | Path | Description |
 |---|---|---|

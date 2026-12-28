@@ -80,6 +80,7 @@ h2{margin-top:22px}
 <tr><th>Method</th><th>Path</th><th>Body / Response</th><th>Description</th></tr>
 <tr><td class="method">GET</td><td class="path">/api/frame</td><td class="body">raw RGB bytes + X-Frame-W/H headers</td><td class="desc">The stored drawn frame (row-major RGB over the logical grid). 404 if none stored or its geometry no longer matches.</td></tr>
 <tr><td class="method">POST</td><td class="path">/api/frame</td><td class="body">raw octet-stream, exactly logicalW*logicalH*3 bytes</td><td class="desc">Store a drawn frame. Repaints immediately when the lamp is already in <code>frame</code> mode. Creator role.</td></tr>
+<tr><td class="method">DELETE</td><td class="path">/api/frame</td><td class="body">—</td><td class="desc">Erase the stored frame; fine when there is none. A lamp showing it goes back to its colour. Creator role.</td></tr>
 <tr><td class="method">GET</td><td class="path">/api/images</td><td class="body">{images:[{name,w,h}], count, max}</td><td class="desc">List saved images (max 30, auto-named img-001…).</td></tr>
 <tr><td class="method">POST</td><td class="path">/api/images</td><td class="body">— &rarr; {status, name}</td><td class="desc">Snapshot the current stored frame into a new saved image. 404 if no frame stored, 409 when full. Creator role.</td></tr>
 <tr><td class="method">GET</td><td class="path">/api/images/{name}</td><td class="body">raw RGB bytes + X-Frame-W/H headers</td><td class="desc">One saved image's pixels (for thumbnails / re-editing).</td></tr>
@@ -103,6 +104,19 @@ h2{margin-top:22px}
 <tr><td class="method">POST</td><td class="path">/api/stop</td><td class="body">—</td><td class="desc">Stop JS playback.</td></tr>
 </table>
 <p class="note"><b>Magic-comment parameters.</b> Add <code>// @param NAME MIN..MAX = DEFAULT DESCRIPTION</code> lines anywhere in a script to expose tunable knobs. Numeric only; up to 8 per script. Example:<br><code>// @param density 0..1 = 0.75 Fraction of LEDs animating concurrently</code><br>The script receives a <code>params</code> object as the 5th argument to <code>render(frame, w, h, baseColor, params)</code>; read <code>params.density</code> etc.</p>
+
+<h2>Forms</h2>
+<table class="endpoint-table">
+<tr><th>Method</th><th>Path</th><th>Body / Response</th><th>Description</th></tr>
+<tr><td class="method">GET</td><td class="path">/api/form-prompt</td><td class="body">{form, default, override, hasOverride, effective}</td><td class="desc">The description of the lamp's shape that an AI gets when it writes effects. <code>override</code> is the text saved on the lamp; it replaces <code>default</code>.</td></tr>
+<tr><td class="method">PUT</td><td class="path">/api/form-prompt</td><td class="body">plain text, up to 2048 bytes</td><td class="desc">Save an own description (empty body clears it). Creator role.</td></tr>
+<tr><td class="method">DELETE</td><td class="path">/api/form-prompt</td><td class="body">—</td><td class="desc">Clear the saved description. Creator role.</td></tr>
+<tr><td class="method">GET</td><td class="path">/api/form</td><td class="body">{supported, custom, applied, name, count, text, note, icon, segments:[{kind, count, w, h, first}]}</td><td class="desc">The lamp's custom form: the strips, rings and matrices it is built from. Without one, a single strip.</td></tr>
+<tr><td class="method">PUT</td><td class="path">/api/form</td><td class="body">form text, up to 2048 bytes; <code>?setCount=n</code> agrees to a new LED count &rarr; {status, restart, segmentsEffect}</td><td class="desc">Store and apply a form. 400 {error, line} for a bad text; 409 {error:"count", current, new} when the LED count would change and was not agreed; 507 when storage is full. With a new LED count the lamp restarts. Admin role.</td></tr>
+<tr><td class="method">DELETE</td><td class="path">/api/form</td><td class="body">—</td><td class="desc">Remove the form; the lamp keeps its LED count. Admin role.</td></tr>
+<tr><td class="method">POST</td><td class="path">/api/form/check</td><td class="body">form text &rarr; {ok, name, count, note, segments}</td><td class="desc">Check a form text without storing it; 400 {error, line} like PUT.</td></tr>
+</table>
+<p class="note"><b>Forms need the <code>strip</code> firmware.</b> On other builds <code>GET /api/form</code> answers <code>supported: false</code>, and storing, removing and checking a form answer 409 {error, build}.</p>
 
 <h2>OTA &amp; Config</h2>
 <table class="endpoint-table">
