@@ -212,7 +212,7 @@ explicitly welcome.
 
 ## Latest release
 
-**Current firmware: v2.10.0** — grab it from the
+**Current firmware: v2.11.0** — grab it from the
 [releases page](https://github.com/nebeleben/plaiiin-light/releases/latest).
 Every release ships, per form and per chip (classic ESP32, ESP32-C3,
 ESP32-C6 and ESP32-C5, the RISC-V ones with an `-esp32c3` / `-esp32c6` /
@@ -222,6 +222,21 @@ an ESP Web Tools manifest for browser flashing, and `SHA256SUMS`.
 
 What's new in the 2.x line:
 
+- **v2.11.0** — custom forms. A lamp on the `strip` build can be told what
+  it is built from: a short text lists its strips, rings and matrices in
+  wiring order, up to 16 segments and 1024 LEDs (`/api/form` to read, store
+  and remove it, `/api/form/check` to check a text without storing it). The
+  lamp maps its pixels onto the real wiring, scripts see the parts (`seg`,
+  `segs`, `kind`, `sx`, `sy`, `sw`, `sh`, `sidx`), the description an AI
+  gets is made from the form and its note, and a `segments` effect that
+  comes with the first form lights each part to check the wiring. A form
+  can carry its own icon (`icon` lines, SVG path data), which `GET
+  /api/form` answers; `GET /api` reports `customForm` and `formName`; the
+  previews on the lamp's pages draw the segments. Other builds answer 409
+  on the form routes. Also: playing an effect puts the lamp in `js` mode
+  from every control (HTTP, Bluetooth, buttons, MQTT), `DELETE /api/frame`
+  erases the stored drawing, and the lamp's API page lists the form routes.
+  API version 2.10.0 (additive).
 - **v2.10.0** — timed scenes. A scene can now carry a timeline: up to 16
   cues, each changing the look a set time after the start (fading over a set
   time where it can glide), and optionally a loop of up to 60 minutes. Lamps
